@@ -18,3 +18,33 @@
 ### Järgmised tegevused
 - Lisada projekt GitHubi versioonihaldusesse tehtud muudatused.
 - Alustada CareManageri tehnilise struktuuri loomist.
+### 25.11.2026 – jätk
+
+#### Õpitud mõisted
+- Õppisin, mis on Giti haru ehk branch.
+- Sain teada, milleks kasutatakse main-põhiharu.
+- Õppisin git status ja git log käske.
+- Sain aru git commit ja git push erinevusest.
+- Õppisin kasutama käske ls ja ls -la.
+- Sain teada, mida tähendab suhteline failitee ./logi.md.
+- Õppisin, milleks kasutatakse AGENTS.md faili.
+## 25.11.2026 – õppetöö jätk
+
+### Tehtud tegevused
+- Tutvusin Giti harude ja main-põhiharuga.
+- Kontrollisin Giti olekut käsuga git status.
+- Tutvusin viimase commit'i infoga käsuga git log -1.
+- Õppisin kasutama käske pwd, ls, ls -la ja cat.
+- Uurisin suhtelisi failiteid ja peidetud .git-kausta.
+- Täiendasin AGENTS.md faili tegevuslogi pidamise juhistega.
+
+### Õpitud mõisted
+- Git branch, main, commit, push ja Issue.
+- Markdown ja suhteline failitee.
+- Terminal, shell ja viip.
+- HTML-i märgend, atribuut ja väärtus.
+- CSS-i ID- ja klassivalija.
+
+### Järgmised tegevused
+- Jätkata CareManageri tehnilise struktuuri loomist.
+- Harjutada HTML-i, CSS-i ja JavaScripti.

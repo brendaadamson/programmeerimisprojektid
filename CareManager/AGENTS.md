@@ -37,3 +37,7 @@ CareManager on hoolduskeskuse igapäevatöö haldussüsteem, mis koondab elanike
 - Kajasta arendustegevust failis logi.md.
 - Uuenda README.md faili vastavalt projekti arengule.
 - Kasuta Git commit-sõnumeid, mis kirjeldavad tehtud muudatusi.
+- Lisa pärast iga arendusetappi logi.md faili tehtud tegevused ja õpitud mõisted.
+- Kirjelda ka probleeme, nende lahendusi ja järgmisi tegevusi.
+- Tegevuslogi eesmärk on dokumenteerida projekti arengut ja aidata õppijal oma tööd hiljem selgitada.
+- Logi peab kajastama tegelikult tehtud tegevusi, mitte oletusi.
