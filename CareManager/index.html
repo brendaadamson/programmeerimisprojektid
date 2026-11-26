@@ -1,0 +1,104 @@
+
+<!DOCTYPE html>
+<html lang="et">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CareManager</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+
+<body>
+
+    <h1>CareManager</h1>
+    <div class="dashboard">
+    <div class="dashboard-card">
+        <h3>Elanikud</h3>
+        <p id="elanikeArv">0</p>
+    </div>
+
+    <div class="dashboard-card">
+        <h3>Töötajad</h3>
+        <p id="tootajateArv">0</p>
+    </div>
+
+    <div class="dashboard-card">
+        <h3>Hooldusülesanded</h3>
+        <p id="ulesanneteArv">0</p>
+    </div>
+    <p>Hoolduskeskuse haldussüsteem</p>
+
+    <nav>
+        <a href="#elanikud">Elanikud</a>
+        <a href="#tootajad">Töötajad</a>
+        <a href="#graafik">Hooldusgraafik</a>
+<section id="elanikud">
+    <h2>Elanikud</h2>
+    <form id="elanikForm">
+    <input type="text" id="nimi" placeholder="Elaniku nimi" required>
+    <input type="text" id="tuba" placeholder="Toa number" required>
+    <button type="submit">Lisa elanik</button>
+</form>
+
+    <table>
+        <tr>
+            <th>Nimi</th>
+            <th>Toa number</th>
+            <th>Staatus</th>
+<th>Tegevused</th>
+        </tr>
+        <tr>
+            <td>Anna Tamm</td>
+            <td>101</td>
+            <td>Aktiivne</td>
+            <td><button type="button" onclick="this.closest('tr').remove()">Kustuta</button></td>
+        </tr>
+        <tr>
+            <td>Juhan Kask</td>
+            <td>102</td>
+            <td>Aktiivne</td>
+            <td><button type="button" onclick="this.closest('tr').remove()">Kustuta</button></td>
+        </tr>
+    </table>
+    </section>
+
+<section id="tootajad">
+    <h2>Töötajad</h2>
+
+    <form id="tootajaForm">
+        <input type="text" id="tootajaNimi" placeholder="Töötaja nimi" required>
+        <input type="text" id="ametikoht" placeholder="Ametikoht" required>
+        <button type="submit">Lisa töötaja</button>
+    </form>
+
+    <table id="tootajaTabel">
+        <tr>
+            <th>Nimi</th>
+            <th>Ametikoht</th>
+            <th>Tegevused</th>
+        </tr>
+    </table>
+</section>
+<section id="graafik">
+    <h2>Hooldusgraafik</h2>
+
+    <form id="graafikForm">
+        <input type="date" id="kuupaev" required>
+        <input type="text" id="ulesanne" placeholder="Tööülesanne" required>
+        <input type="text" id="vastutaja" placeholder="Vastutaja" required>
+        <button type="submit">Lisa ülesanne</button>
+    </form>
+
+    <table id="graafikTabel">
+        <tr>
+            <th>Kuupäev</th>
+            <th>Tööülesanne</th>
+            <th>Vastutaja</th>
+            <th>Tegevused</th>
+        </tr>
+    </table>
+</section>
+    <script src="js/script.js"></script>
+
+</body>
+</html>

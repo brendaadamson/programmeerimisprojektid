@@ -48,3 +48,14 @@
 ### Järgmised tegevused
 - Jätkata CareManageri tehnilise struktuuri loomist.
 - Harjutada HTML-i, CSS-i ja JavaScripti.
+## CareManageri arenduse päevakokkuvõte
+
+25. novembril alustasin CareManageri projekti iseseisvat arendamist. Seadistasin oma Maci arvutis Giti, kloonisin GitHubi repositooriumi ning tutvusin projekti failide ja kaustade struktuuriga.
+
+Lõin projekti juhisfaili AGENTS.md, kuhu panin kirja projekti arendamise, AI kasutamise ja dokumenteerimise põhimõtted. Samuti koostasin keskse tegevuslogi faili logi.md.
+
+Töö käigus õppisin kasutama Giti käske, näiteks git status, git branch, git log, git add ja git commit. Sain paremini aru Giti harude, main-põhiharu, commit'i ja push'i erinevusest.
+
+Lisaks harjutasin Terminali kasutamist ning õppisin failide kuvamist käskudega ls, ls -la ja cat. Tutvusin suhteliste failiteede, Markdowni, HTML-i märgendite ja atribuutide ning CSS-i ID- ja klassivalijatega.
+
+Järgmise sammuna jätkan CareManageri tehnilise struktuuri loomist ning harjutan HTML-i, CSS-i ja JavaScripti kasutamist.
