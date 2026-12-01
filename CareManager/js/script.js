@@ -41,7 +41,7 @@ function looKustutaNupp(rida, massiiv, indeks) {
     nupp.textContent = "Kustuta";
     nupp.type = "button";
 
-    nupp.addEventListener("click", function() {
+    nupp.addEventListener("click", function () {
         massiiv.splice(indeks, 1);
         salvestaAndmed();
         kuvaAndmed();
@@ -61,22 +61,30 @@ function kuvaAndmed() {
     while (tootajateTabel.rows.length > 1) tootajateTabel.deleteRow(1);
     while (graafikuTabel.rows.length > 1) graafikuTabel.deleteRow(1);
 
-    elanikud.forEach(function(elanik, indeks) {
+    elanikud.forEach(function (elanik, indeks) {
         const rida = elanikeTabel.insertRow();
-        looLahter(rida, elanik.nimi);
+        const nimeLahter = rida.insertCell();
+        nimeLahter.textContent = elanik.nimi;
+        nimeLahter.style.cursor = "pointer";
+        nimeLahter.addEventListener("click", function () {
+            document.getElementById("profiiliNimi").textContent = elanik.nimi;
+            document.getElementById("profiiliTuba").textContent = "Tuba: " + elanik.tuba;
+            document.getElementById("elanikuProfiil").hidden = false;
+            document.getElementById("pohiVaade").hidden = true;
+        });
         looLahter(rida, elanik.tuba);
         looLahter(rida, "Aktiivne");
         looKustutaNupp(rida, elanikud, indeks);
     });
 
-    tootajad.forEach(function(tootaja, indeks) {
+    tootajad.forEach(function (tootaja, indeks) {
         const rida = tootajateTabel.insertRow();
         looLahter(rida, tootaja.nimi);
         looLahter(rida, tootaja.ametikoht);
         looKustutaNupp(rida, tootajad, indeks);
     });
 
-    graafik.forEach(function(ulesanne, indeks) {
+    graafik.forEach(function (ulesanne, indeks) {
         const rida = graafikuTabel.insertRow();
         looLahter(rida, ulesanne.kuupaev);
         looLahter(rida, ulesanne.ulesanne);
@@ -88,7 +96,7 @@ function kuvaAndmed() {
 // Elaniku lisamine
 const elanikForm = document.getElementById("elanikForm");
 
-elanikForm.addEventListener("submit", function(event) {
+elanikForm.addEventListener("submit", function (event) {
     event.preventDefault();
 
     elanikud.push({
@@ -104,7 +112,7 @@ elanikForm.addEventListener("submit", function(event) {
 // Töötaja lisamine
 const tootajaForm = document.getElementById("tootajaForm");
 
-tootajaForm.addEventListener("submit", function(event) {
+tootajaForm.addEventListener("submit", function (event) {
     event.preventDefault();
 
     tootajad.push({
@@ -120,7 +128,7 @@ tootajaForm.addEventListener("submit", function(event) {
 // Hooldusülesande lisamine
 const graafikForm = document.getElementById("graafikForm");
 
-graafikForm.addEventListener("submit", function(event) {
+graafikForm.addEventListener("submit", function (event) {
     event.preventDefault();
 
     graafik.push({
@@ -137,3 +145,7 @@ graafikForm.addEventListener("submit", function(event) {
 // Esmane kuvamine lehe avamisel
 salvestaAndmed();
 kuvaAndmed();
+document.getElementById("sulgeProfiil").addEventListener("click", function () {
+    document.getElementById("elanikuProfiil").hidden = true;
+    document.getElementById("pohiVaade").hidden = false;
+});

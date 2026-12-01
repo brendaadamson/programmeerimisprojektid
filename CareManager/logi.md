@@ -59,3 +59,24 @@ Töö käigus õppisin kasutama Giti käske, näiteks git status, git branch, gi
 Lisaks harjutasin Terminali kasutamist ning õppisin failide kuvamist käskudega ls, ls -la ja cat. Tutvusin suhteliste failiteede, Markdowni, HTML-i märgendite ja atribuutide ning CSS-i ID- ja klassivalijatega.
 
 Järgmise sammuna jätkan CareManageri tehnilise struktuuri loomist ning harjutan HTML-i, CSS-i ja JavaScripti kasutamist.
+## 01.12.2026
+
+### Tehtud tegevused
+- Kontrollisin andmete salvestamist brauseri mällu.
+- Lõin elaniku individuaalse profiilivaate.
+- Lisasin elaniku nimele klõpsamise võimaluse.
+- Lisasin profiilile elaniku nime ja toa numbri.
+- Lisasin profiili sulgemise ja põhivaatesse naasmise võimaluse.
+- Parandasin HTML-i ja JavaScripti koodis esinenud vead.
+- Testisin loodud funktsioonide toimimist.
+
+### Õpitu
+- Õppisin kasutama addEventListener funktsiooni.
+- Sain aru, kuidas hidden abil veebilehe sisu peita ja kuvada.
+- Õppisin kasutama brauseri arendaja konsooli.
+- Õppisin leidma ja parandama koodis esinenud vigu.
+
+### Järgmised tegevused
+- Täiendada elaniku profiilivaate kujundust.
+- Luua profiili alammenüüd.
+- Lisada elaniku andmete muutmise võimalus.
