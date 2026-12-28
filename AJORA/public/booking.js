@@ -1,8 +1,8 @@
 // Kliendi vaated: broneerimine sammudena, külalise broneering ja „Minu ajad“.
-import { app, api, area, ask, contactLines, dateLabel, download, duration, esc, field, formEnd, icon, initials, longDate, money, onClick, onSubmit, openSheet, options, pageHead, refresh, time, toast, tone } from './core.js';
+import { app, api, addonOffer, avatar, durationOf, offer, priceOf, area, ask, byCategory, check, checkedIds, price, contactLines, count, dateLabel, download, duration, esc, field, formEnd, icon, longDate, money, onClick, onSubmit, openSheet, options, pageHead, refresh, time, toast, tone } from './core.js';
 import { timePicker } from './time-picker.js';
 
-const draft = { service: null, employee: 0, slot: null, contact: {} };
+const draft = { service: null, employee: 0, slot: null, addons: [], contact: {} };
 const steps = ['Teenus', 'Aeg', 'Andmed'];
 
 function businessHead() {
@@ -12,9 +12,25 @@ function businessHead() {
 }
 export function bookingPage(view) {
   const { services, employees, assignments, user } = app.catalog;
-  const able = service => employees.filter(employee => assignments.some(a => a.employee === employee.id && a.service === service));
-  const bookable = services.filter(service => able(service.id).length);
-  if (!bookable.some(service => service.id === draft.service)) Object.assign(draft, { service: null, employee: 0, slot: null });
+  const { addons, serviceAddons } = app.catalog;
+  const extras = service => addons.filter(addon => serviceAddons.some(link => link.service === service && link.addon === addon.id));
+  const chosen = () => extras(draft.service).filter(addon => draft.addons.includes(addon.id));
+  const title = service => [service.name, ...chosen().map(a => a.name)].join(' + ');
+  const able = service => employees.filter(employee => employee.online && assignments.some(a => a.employee === employee.id && a.service === service));
+  // Hinnad ja kestused sõltuvad teenindajast. Ilma veebis broneeritava inimeseta näidatakse kõigi tegijate hindu.
+  const offers = (service, withAddons = false) => {
+    const doing = able(service.id).length ? able(service.id) : employees.filter(e => assignments.some(a => a.employee === e.id && a.service === service.id));
+    const shown = withAddons && draft.employee ? doing.filter(e => e.id === draft.employee) : doing;
+    return shown.length ? shown.map(e => offer(service, e.id, withAddons ? chosen() : [])) : [service];
+  };
+  const more = addon => {
+    const list = (draft.employee ? [draft.employee] : able(draft.service).map(e => e.id)).map(id => addonOffer(addon, id));
+    const minutes = Math.max(...list.map(x => x.minutes));
+    return [minutes ? `+${duration(minutes)}` : '', list.some(x => x.cents !== null) ? priceOf(list.map(x => ({ cents: x.cents, priced: Number(x.cents !== null) }))).replace(/^(al )?/, '$1+') : 'hind täpsustamisel'].filter(Boolean).join(', ');
+  };
+  // Teenus on nimekirjas ka siis, kui selle aegu saab kokku leppida ainult ettevõttega.
+  const bookable = services;
+  if (!bookable.some(service => service.id === draft.service)) Object.assign(draft, { service: null, employee: 0, slot: null, addons: [] });
   let step = draft.service ? 2 : 1;
 
   function draw(focus = true) {
@@ -30,42 +46,62 @@ export function bookingPage(view) {
     if (focus) { const heading = box.querySelector('h2'); heading?.focus({ preventScroll: true }); if (view.getBoundingClientRect().top < 0) view.scrollIntoView(); }
   }
   function serviceStep(box) {
-    const groups = Map.groupBy(bookable, service => service.category);
-    box.innerHTML = `<h2 tabindex="-1">Mida soovid broneerida?</h2>${[...groups].sort((a, b) => a[0].localeCompare(b[0], 'et')).map(([category, items]) => `
-      ${category ? `<h3>${esc(category)}</h3>` : groups.size > 1 ? '<h3>Muud teenused</h3>' : ''}<div class="service-list">${items.map(service => `
-      <button type="button" class="service-row" data-service="${service.id}"><span><strong>${esc(service.name)}</strong>${service.description ? `<span class="muted">${esc(service.description)}</span>` : ''}<small>${duration(service.minutes)}</small></span><b>${money(service.cents)}</b></button>`).join('')}</div>`).join('')}`;
-    onClick(box, '[data-service]', button => {
+    const groups = byCategory(bookable), many = bookable.length > 8;
+    const row = service => `<button type="button" class="service-row" data-service="${service.id}"><span><strong>${esc(service.name)}</strong>${service.description ? `<span class="muted">${esc(service.description)}</span>` : ''}<small>${durationOf(offers(service))}${extras(service.id).length ? ', lisavalikutega' : ''}</small></span><b${offers(service).some(x => x.priced) ? '' : ' class="unpriced"'}>${priceOf(offers(service))}</b></button>`;
+    box.innerHTML = `<h2 tabindex="-1">Mida soovid broneerida?</h2>${many ? `<label class="field search"><span class="sr">Otsi teenust</span><input type="search" placeholder="Otsi teenust, näiteks geellakk"></label><div id="found" class="service-list" aria-live="polite"></div>` : ''}
+      <div id="groups">${groups.map(([category, items]) => many ? `<details class="service-group" name="services"><summary><span>${esc(category)}</span><small>${count(items.length, 'teenus', 'teenust')}</small></summary><div class="service-list">${items.map(row).join('')}</div></details>`
+        : `${groups.length > 1 ? `<h3>${esc(category)}</h3>` : ''}<div class="service-list">${items.map(row).join('')}</div>`).join('')}</div>`;
+    const pick = button => {
       const id = Number(button.dataset.service);
-      if (id !== draft.service) Object.assign(draft, { service: id, slot: null, employee: able(id).some(e => e.id === draft.employee) ? draft.employee : 0 });
+      if (id !== draft.service) Object.assign(draft, { service: id, slot: null, addons: [], employee: able(id).some(e => e.id === draft.employee) ? draft.employee : 0 });
       step = 2;
       draw();
+    };
+    onClick(box, '[data-service]', pick);
+    box.querySelector('[type="search"]')?.addEventListener('input', event => {
+      const text = event.target.value.trim().toLowerCase();
+      const found = text ? bookable.filter(s => `${s.name} ${s.category} ${s.description}`.toLowerCase().includes(text)) : [];
+      box.querySelector('#groups').hidden = Boolean(text);
+      box.querySelector('#found').innerHTML = found.map(row).join('') || (text ? '<p class="empty">Sellist teenust ei leitud. Proovi lühemat sõna.</p>' : '');
+      onClick(box.querySelector('#found'), '[data-service]', pick);
     });
   }
   function timeStep(box, service) {
     const people = able(service.id);
+    if (!people.length) {
+      box.innerHTML = `<h2 tabindex="-1">${esc(service.name)}</h2><p class="chosen">${durationOf(offers(service))}, ${priceOf(offers(service))}</p><p>Selle teenuse aja lepime kokku otse. Võta meiega ühendust.</p><div class="contacts">${contactLines()}</div><button type="button" class="secondary" data-other>Vali teine teenus</button>`;
+      onClick(box, '[data-other]', () => { step = 1; draw(); });
+      return;
+    }
     if (people.length === 1) draft.employee = people[0].id;
-    box.innerHTML = `<h2 tabindex="-1">Millal sulle sobib?</h2><p class="chosen">${esc(service.name)}, ${duration(service.minutes)}, ${money(service.cents)}</p>
+    const extra = extras(service.id);
+    box.innerHTML = `<h2 tabindex="-1">Millal sulle sobib?</h2><p class="chosen">${esc(title(service))}, ${durationOf(offers(service, true))}, ${priceOf(offers(service, true))}</p>
+      ${extra.length ? `<form class="addons"><fieldset><legend>Soovid midagi lisaks?</legend>${extra.map(a => check(`addon-${a.id}`, esc(a.name), draft.addons.includes(a.id), more(a))).join('')}</fieldset></form>` : ''}
       <div class="people" role="group" aria-label="Spetsialist">${people.length > 1 ? `<button type="button" class="person" data-person="0" aria-pressed="${draft.employee === 0}"><span class="avatar any">${icon('clients')}</span><span>Kõik<small>Kõige rohkem aegu</small></span></button>` : ''}
-      ${people.map(person => `<button type="button" class="person" data-person="${person.id}" aria-pressed="${draft.employee === person.id}"><span class="avatar ${tone(person.id)}">${esc(initials(person.name))}</span><span>${esc(person.name)}${person.title ? `<small>${esc(person.title)}</small>` : ''}</span></button>`).join('')}</div>
+      ${people.map(person => `<button type="button" class="person" data-person="${person.id}" aria-pressed="${draft.employee === person.id}">${avatar(person)}<span>${esc(person.name)}${person.title ? `<small>${esc(person.title)}</small>` : ''}${people.length > 1 ? (own => `<small class="person-price">${price(own)}, ${duration(own.minutes)}</small>`)(offer(service, person.id, chosen())) : ''}</span></button>`).join('')}</div>
       <div id="picker"></div>`;
+    box.querySelector('.addons')?.addEventListener('change', event => { draft.addons = checkedIds(Object.fromEntries(new FormData(event.currentTarget)), 'addon-'); draft.slot = null; const name = event.target.name; draw(false); view.querySelector(`[name="${name}"]`).focus(); });
     onClick(box, '[data-person]', button => { draft.employee = Number(button.dataset.person); draft.slot = null; draw(false); view.querySelector(`[data-person="${draft.employee}"]`)?.focus(); });
     timePicker(box.querySelector('#picker'), {
       day: draft.slot?.day ?? '',
-      load: from => api('availability', null, { service: service.id, from, ...(draft.employee ? { employee: draft.employee } : {}) }),
+      load: from => api('availability', null, { service: service.id, from, addons: draft.addons.join(), ...(draft.employee ? { employee: draft.employee } : {}) }),
       onPick: slot => { if (!slot) return; draft.slot = slot; step = 3; draw(); }
     });
   }
   function detailsStep(box, service) {
     const { day, start, employees: free } = draft.slot;
-    const person = employees.find(employee => employee.id === (draft.employee || free[0]));
-    const summary = `<dl class="summary"><div><dt>Teenus</dt><dd>${esc(service.name)}</dd></div><div><dt>Aeg</dt><dd>${longDate(day)}<br>${time(start)}–${time(start + service.minutes)}</dd></div>
-      <div><dt>Spetsialist</dt><dd>${esc(person.name)}</dd></div><div><dt>Hind</dt><dd>${money(service.cents)}</dd></div></dl>`;
+    const person = employees.find(employee => employee.id === (draft.employee || (free.includes(draft.slot.person) ? draft.slot.person : free[0])));
+    const deal = offer(service, person.id, chosen());
+    // Kui aeg sobib mitmele, valib klient inimese ise, sest hinnad võivad erineda.
+    const choice = !draft.employee && free.length > 1 ? `<div class="people" role="group" aria-label="Kelle juurde?">${free.map(id => employees.find(e => e.id === id)).map(e => `<button type="button" class="person" data-who="${e.id}" aria-pressed="${e.id === person.id}">${avatar(e)}<span>${esc(e.name)}<small class="person-price">${price(offer(service, e.id, chosen()))}</small></span></button>`).join('')}</div>` : '';
+    const summary = `<dl class="summary"><div><dt>Teenus</dt><dd>${esc(title(service))}</dd></div><div><dt>Aeg</dt><dd>${longDate(day)}<br>${time(start)}–${time(start + deal.minutes)}</dd></div>
+      <div><dt>Spetsialist</dt><dd class="with-photo">${person.photo ? avatar(person) : ''}<span>${esc(person.name)}</span></dd></div><div><dt>Hind</dt><dd>${price(deal)}</dd></div></dl>`;
     if (user && user.role !== 'client') {
       box.innerHTML = `<h2 tabindex="-1">Broneeringu kinnitamine</h2>${summary}<p>Siin sisestab klient oma andmed ja kinnitab aja. Sina oled sisse logitud meeskonnana, seega lisa broneering <a href="#calendar">kalendrist</a>.</p>`;
       return;
     }
     const contact = draft.contact;
-    box.innerHTML = `<h2 tabindex="-1">${user ? 'Kontrolli ja kinnita' : 'Kellele aja broneerime?'}</h2><div class="split"><form class="stack">
+    box.innerHTML = `<h2 tabindex="-1">${user ? 'Kontrolli ja kinnita' : 'Kellele aja broneerime?'}</h2>${choice}<div class="split"><form class="stack">
       ${user ? `<label class="field"><span>Korda iga nädal</span><select name="repeats">${options([[1, 'Ei korda'], ...Array.from({ length: 11 }, (_, i) => [i + 2, `${i + 2} nädalat järjest`])])}</select></label>` : `
       <div class="pair">${field('firstName', 'Eesnimi', contact.firstName, { attrs: 'autocomplete="given-name" maxlength="100"' })}${field('lastName', 'Perekonnanimi', contact.lastName, { attrs: 'autocomplete="family-name" maxlength="100"' })}</div>
       ${field('phone', 'Telefon', contact.phone, { type: 'tel', attrs: 'autocomplete="tel" maxlength="32"' })}
@@ -74,20 +110,21 @@ export function bookingPage(view) {
       ${formEnd('Kinnita broneering')}
       <p class="muted">Aega saad muuta või tühistada kuni 24 tundi enne algust. <a href="#privacy">Kuidas sinu andmeid kasutatakse?</a></p>
       ${user ? '' : '<p class="muted">Käid tihti? <a href="#account">Logi sisse või loo konto</a>, siis ei pea andmeid iga kord sisestama.</p>'}</form>${summary}</div>`;
+    onClick(box, '[data-who]', button => { draft.slot.person = Number(button.dataset.who); draw(false); view.querySelector(`[data-who="${draft.slot.person}"]`)?.focus(); });
     const form = box.querySelector('form');
     form.addEventListener('input', () => { draft.contact = Object.fromEntries(new FormData(form)); });
     onSubmit(form, async values => {
-      const selection = { service: service.id, employee: person.id, day, start, note: values.note.trim() };
+      const selection = { service: service.id, employee: person.id, day, start, addons: draft.addons, note: values.note.trim() };
       try {
         if (user) {
           const { count: total } = await api('bookings', { ...selection, repeats: Number(values.repeats) });
-          Object.assign(draft, { service: null, employee: 0, slot: null, contact: {} });
+          Object.assign(draft, { service: null, employee: 0, slot: null, addons: [], contact: {} });
           location.hash = 'bookings';
           toast(total === 1 ? 'Broneering on kinnitatud.' : `Kinnitatud on ${total} broneeringut.`);
         } else {
           const { firstName, lastName, email, phone } = values;
           const { link } = await api('guest-book', { ...selection, contact: { firstName, lastName, email, phone } });
-          Object.assign(draft, { service: null, employee: 0, slot: null, contact: {} });
+          Object.assign(draft, { service: null, employee: 0, slot: null, addons: [], contact: {} });
           history.pushState(null, '', link);
           await app.render();
         }
@@ -126,7 +163,7 @@ function moveSheet(booking, load, save) {
     sheet.close();
   });
 }
-const bookingFacts = b => `<p class="visit-time">${longDate(b.day)}<br><b>${time(b.start)}–${time(b.end)}</b></p><p><strong>${esc(b.serviceName)}</strong><br>${esc(b.employeeName)}, ${money(b.cents)}</p>`;
+const bookingFacts = b => `<p class="visit-time">${longDate(b.day)}<br><b>${time(b.start)}–${time(b.end)}</b></p><p><strong>${esc(b.serviceName)}</strong><br>${esc(b.employeeName)}, ${price(b)}</p>`;
 
 export async function guestPage(view, token, current) {
   const call = (action, data) => api('guest-booking', { token, action, ...data });
@@ -171,7 +208,7 @@ export async function myBookingsPage(view, current) {
     : '<p class="empty">Sul pole ühtegi tulevast aega.</p>') + (past.length ? `<h2>Varasemad</h2><ul class="rows">${past.map(b => `<li><span><strong>${esc(b.serviceName)}</strong><small>${dateLabel(b.day)} kell ${time(b.start)}, ${esc(b.employeeName)}${b.status === 'cancelled' ? ', tühistatud' : ''}</small></span><button type="button" class="secondary" data-again="${b.id}">Broneeri uuesti</button></li>`).join('')}</ul>` : '');
   const find = button => items.find(b => b.id === Number(Object.values(button.dataset)[0]));
   onClick(view, '[data-ics]', button => saveToCalendar(find(button)));
-  onClick(view, '[data-again]', button => { const b = find(button); Object.assign(draft, { service: b.service, employee: b.employee, slot: null }); location.hash = 'book'; });
+  onClick(view, '[data-again]', button => { const b = find(button); Object.assign(draft, { service: b.service, employee: b.employee, slot: null, addons: [] }); location.hash = 'book'; });
   onClick(view, '[data-cancel]', async button => {
     const b = find(button);
     if (!await ask('Kas tühistad broneeringu?', `${b.serviceName}, ${longDate(b.day)} kell ${time(b.start)}.`, 'Tühista broneering')) return;

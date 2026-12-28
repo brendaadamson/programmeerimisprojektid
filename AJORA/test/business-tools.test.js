@@ -183,7 +183,7 @@ test('passwords, rooms, payments, stock and client data', { timeout: 20000 }, as
     const from = '2027-02-01';
     await ok(owner('week-hours', { employee: 2, days: [{ weekday: 1, start: 540, end: 720, pause: { start: 600, end: 630 } }] }));
     await status(owner('week-hours', { employee: 2, days: [{ weekday: 1, start: 540, end: 720, pause: { start: 700, end: 730 } }] }), 400);
-    await status(staff('week-hours', { employee: 1, days: [] }), 403);
+    await status(staff('week-hours', { employee: 2, days: [] }), 403);
     await status(rival('week-hours', { employee: 2, days: [] }), 404);
     const all = await ok(visitor(`availability?service=2&from=${from}`));
     assert.equal(all.length, 14);
@@ -207,6 +207,173 @@ test('passwords, rooms, payments, stock and client data', { timeout: 20000 }, as
     assert.ok(catalog.assignments.some(a => a.employee === 1 && a.service === id));
     assert.equal(catalog.services.find(x => x.id === id).category, 'Rühm');
     await status(rival('service', { name: 'Vale', minutes: 30, cents: 100, employees: [1] }), 404);
+  });
+
+  await t.test('team books outside public hours, clients see only public times', async () => {
+    const sunday = '2027-02-07', monday = '2027-02-08';
+    const policy = { employee: 2, action: 'policy', minNoticeHours: 0, allowSameDay: true, maxAdvanceDays: null };
+    assert.deepEqual(await slots(2, 2, sunday), []);
+    await ok(owner('bookings', { service: 2, employee: 2, day: sunday, start: 1200, newClient: contact }));
+    await status(owner('bookings', { service: 2, employee: 2, day: sunday, start: 1230, newClient: contact }), 409);
+    await status(visitor('guest-book', { service: 2, employee: 2, day: sunday, start: 600, contact }), 409);
+    const team = await ok(owner(`availability?service=2&employee=2&from=${sunday}&team=1`));
+    assert.ok(team[0].times.every(x => x.outside));
+    assert.ok(!team[1].times.find(x => x.start === 540).outside && team[1].times.find(x => x.start === 780).outside);
+    assert.ok((await slots(2, 2, monday)).length);
+    await ok(owner('calendar-settings', { ...policy, online: false }));
+    assert.deepEqual(await slots(2, 2, monday), []);
+    assert.equal((await ok(visitor('catalog'))).employees.find(e => e.id === 2).online, 0);
+    await status(visitor('guest-book', { service: 2, employee: 2, day: monday, start: 540, contact }), 409);
+    await ok(owner('bookings', { service: 2, employee: 2, day: monday, start: 540, newClient: contact }));
+    await ok(owner('calendar-settings', { ...policy, online: true }));
+
+    const { id } = (await ok(owner('bookings'))).find(b => b.day === sunday);
+    await ok(act(id, 'move', { day: monday, start: 1080 }));
+    await status(act(id, 'move', { day: monday, start: 540 }), 409);
+    await ok(act(id, 'move', { day: '2027-01-03', start: 600 }));
+    await ok(act(id, 'move', { day: today, start: 420 }));
+    await ok(act(id, 'move', { day: monday, start: 1080 }));
+    await ok(act(id, 'move', { day: monday, start: 1080, employee: 1 }));
+    assert.equal((await ok(staff('bookings'))).find(b => b.id === id).employee, 1);
+    await status(act(id, 'move', { day: monday, start: 1080, employee: 2 }, staff), 403);
+    await status(act(id, 'move', { day: monday, start: 1080, employee: 999 }), 404);
+  });
+
+  await t.test('service list, add-ons and prices that are not set yet', async () => {
+    const { added } = await ok(rival('import-services', { people: {} }));
+    assert.equal(added, 46);
+    assert.equal((await ok(rival('import-services', { people: {} }))).added, 0);
+    await status(rival('import-services', { people: { Massaaž: [1] } }), 200);
+    await ok(owner('import-services', { people: { Küüned: [1] }, hideOthers: true }));
+    const data = await ok(owner('manage'));
+    assert.equal(data.services.find(x => x.name === 'Ruumita').active, 0);
+    const gel = data.services.find(x => x.name === 'Geellakk'), spa = data.services.find(x => x.name === 'Spa maniküür'), french = data.addons[0];
+    assert.deepEqual(data.serviceAddons.filter(x => x.addon === french.id).length, 3);
+    const day = '2027-03-01';
+    const longer = await ok(visitor(`availability?service=${gel.id}&from=${day}&addons=${french.id}`));
+    assert.equal(longer[0].times.at(-1).start, 1020 - gel.minutes - french.minutes);
+    await status(visitor('guest-book', { service: spa.id, employee: 1, day, start: 600, addons: [french.id], contact }), 409);
+    await ok(visitor('guest-book', { service: gel.id, employee: 1, day, start: 540, addons: [french.id], contact }));
+    let b = (await ok(owner('bookings'))).find(x => x.day === day);
+    assert.deepEqual([b.serviceName, b.end - b.start, b.priced], ['Geellakk + Prantsuse maniküür', gel.minutes + french.minutes, 0]);
+    await status(act(b.id, 'paid', { paid: true }), 409);
+    await ok(act(b.id, 'price', { cents: 4200 }));
+    await ok(act(b.id, 'payment', { cents: 4200, method: 'card' }));
+    await status(act(b.id, 'price', { cents: 100 }), 409);
+    await ok(act(b.id, 'move', { day, start: 1140 }));
+    await ok(owner('price-list', { services: [{ id: gel.id, minutes: 70, cents: 3000 }], addons: [{ id: french.id, minutes: 15, cents: 500 }] }));
+    await status(rival('price-list', { services: [{ id: gel.id, minutes: 70, cents: 1 }], addons: [] }), 404);
+    await ok(visitor('guest-book', { service: gel.id, employee: 1, day, start: 540, addons: [french.id], contact }));
+    b = (await ok(owner('bookings'))).find(x => x.day === day && x.start === 540);
+    assert.deepEqual([b.cents, b.priced], [3500, 1]);
+  });
+
+  await t.test('employees get their room automatically and cannot share it on one day', async () => {
+    const day = '2027-04-05', next = '2027-04-06';
+    const service = (await ok(owner('manage'))).services.find(x => x.name === 'Kiirmaniküür').id;
+    await ok(owner('service', { id: service, name: 'Kiirmaniküür', minutes: 30, cents: 1000, employees: [1, 2] }));
+    const book = (as, employee, date, start) => as('bookings', { service, employee, day: date, start, newClient: contact });
+    await ok(book(owner, 1, day, 600));
+    const { id: room } = await ok(owner('room', { name: 'Ühine', daily: true, employees: [2] }));
+    assert.equal((await ok(staff('calendar-settings', { employee: 1, action: 'rooms', rooms: [room] }))).missing, 1, 'an older time collides with the other employee\'s day');
+    await status(staff('calendar-settings', { employee: 2, action: 'rooms', rooms: [] }), 403);
+    await status(staff('calendar-settings', { employee: 1, action: 'rooms', rooms: [3] }), 404);
+    const mine = (await ok(owner('bookings'))).find(b => b.day === day);
+    assert.equal(mine.roomName, 'Ühine', 'existing future bookings get the room');
+    const refused = await book(owner, 2, day, 900);
+    assert.equal(refused.status, 409);
+    assert.match(refused.data.error, /Ühine: sel päeval töötab seal Esimene/);
+    const team = await ok(owner(`availability?service=${service}&employee=2&from=${day}&team=1`));
+    assert.deepEqual([team[0].times.length, Boolean(team[0].note), team[1].times.length > 0], [0, true, true]);
+    assert.ok(!JSON.stringify(await ok(visitor(`availability?service=${service}&employee=2&from=${day}`))).includes('Esimene'));
+    await ok(book(staff, 1, day, 900));
+    await ok(book(owner, 2, next, 600));
+    await status(act(mine.id, 'move', { day: next, start: 900 }), 409);
+    await ok(owner('room', { id: room, name: 'Ühine', daily: false, employees: [1, 2] }));
+    await ok(book(owner, 2, day, 700 - 700 % 15));
+    await status(book(owner, 2, day, 900), 409);
+    assert.ok((await ok(owner('room', { id: room, name: 'Ühine', daily: true, employees: [1, 2] }))).missing > 0);
+  });
+
+  await t.test('employee photo is public, replaceable and editable only by the person or the owner', async () => {
+    const jpg = Buffer.concat([Buffer.from('ffd8ffe0', 'hex'), Buffer.alloc(30)]), photo = jpg.toString('base64');
+    await status(visitor('employee-photo', { employee: 1, photo }), 401);
+    await status(staff('employee-photo', { employee: 2, photo }), 403);
+    await status(rival('employee-photo', { employee: 1, photo }), 404);
+    await status(staff('employee-photo', { employee: 1, photo: Buffer.from('<svg/>').toString('base64') }), 400);
+    await ok(staff('employee-photo', { employee: 1, photo }));
+    assert.ok((await ok(visitor('catalog'))).employees.find(e => e.id === 1).photo > 0);
+    const response = await fetch(`${base}/photo?employee=1`);
+    assert.equal(response.headers.get('content-type'), 'image/jpeg');
+    assert.ok(Buffer.from(await response.arrayBuffer()).equals(jpg));
+    await ok(owner('employee-photo', { employee: 1, photo: null }));
+    assert.equal((await fetch(`${base}/photo?employee=1`)).status, 404);
+  });
+
+  await t.test('each employee can have own prices and durations for the same service', async () => {
+    const data = await ok(owner('manage'));
+    const service = data.services.find(x => x.name === 'Kiirmaniküür').id, gel = data.services.find(x => x.name === 'Geellakk'), french = data.addons[0].id;
+    await ok(owner('service', { id: gel.id, name: gel.name, minutes: 60, cents: 3000, employees: [1, 2] }));
+    await status(staff('employee-prices', { employee: 2, services: [], addons: [] }), 403);
+    await status(rival('employee-prices', { employee: 1, services: [], addons: [] }), 404);
+    await ok(staff('employee-prices', { employee: 1, services: [{ id: gel.id, minutes: 90, cents: 4500 }], addons: [{ id: french, minutes: 30, cents: 900 }] }));
+    const day = '2027-05-03';
+    const book = (employee, start) => owner('bookings', { service: gel.id, employee, day, start, addons: [french], newClient: contact });
+    await ok(owner('room', { id: 2, name: 'Teine tuba', daily: false }));
+    for (const x of (await ok(owner('manage'))).rooms) await ok(owner('room', { id: x.id, name: x.name, daily: false, active: Boolean(x.active) }));
+    const both = await ok(visitor(`availability?service=${gel.id}&from=${day}&addons=${french}`));
+    assert.equal(both[0].times.filter(x => x.employees.includes(1)).at(-1).start, 1020 - 120);
+    await ok(book(1, 540)); await ok(book(2, 700 + 20));
+    const [first, second] = (await ok(owner('bookings'))).filter(b => b.day === day).sort((a, b) => a.start - b.start);
+    assert.deepEqual([first.end - first.start, first.cents], [120, 5400]);
+    assert.deepEqual([second.end - second.start, second.cents], [75, 3500]);
+    await ok(owner('service', { id: gel.id, name: gel.name, minutes: 60, cents: 3000, employees: [1] }));
+    assert.equal((await ok(owner('catalog'))).assignments.find(a => a.employee === 1 && a.service === gel.id).cents, 4500, 'editing the service keeps own prices');
+    await ok(staff('employee-prices', { employee: 1, services: [{ id: gel.id, minutes: null, cents: null }], addons: [] }));
+    assert.equal((await ok(owner('catalog'))).assignments.find(a => a.employee === 1 && a.service === gel.id).cents, null);
+
+    await status(staff('delete-service', { id: service }), 403);
+    await status(rival('delete-service', { id: service }), 404);
+    await status(owner('delete-service', { id: gel.id }), 409);
+    const { id: temporary } = await ok(owner('service', { name: 'Ajutine', minutes: 30, cents: 100, employees: [1] }));
+    await ok(owner('delete-service', { id: temporary }));
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM services WHERE id=?').get(temporary).n, 0);
+    for (const b of (await ok(owner('bookings'))).filter(b => b.service === gel.id && b.status === 'confirmed')) { await ok(act(b.id, 'paid', { paid: false })); await ok(act(b.id, 'cancel')); }
+    await ok(owner('delete-service', { id: gel.id }));
+    assert.ok(!(await ok(owner('manage'))).services.some(x => x.id === gel.id));
+    assert.ok((await ok(owner('bookings'))).some(b => b.service === gel.id), 'history stays');
+    await ok(owner('delete-addon', { id: french }));
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  });
+
+  await t.test('employee profile: own services, time for the client, working time and price', async () => {
+    const { id: service } = await ok(owner('service', { name: 'Profiili teenus', minutes: 60, cents: 2000, employees: [] }));
+    const others = (await ok(staff('catalog'))).assignments.filter(a => a.employee === 1).map(a => ({ id: a.service, minutes: a.minutes, work: null, cents: a.cents }));
+    const profile = item => ({ employee: 1, services: [...others, { id: service, ...item }], addons: [] });
+    await status(staff('employee-services', { ...profile({ minutes: 60, work: 75, cents: 1 }), employee: 2 }), 403);
+    await status(rival('employee-services', profile({ minutes: 60, work: 75, cents: 1 })), 404);
+    await status(staff('employee-services', profile({ minutes: 60, work: 45, cents: 1 })), 400);
+    await ok(staff('employee-services', profile({ minutes: 45, work: 75, cents: 2600 })));
+    await ok(staff('week-hours', { employee: 1, days: [{ weekday: 1, start: 600, end: 840 }] }));
+    const day = '2027-06-07';
+    const times = (await ok(visitor(`availability?service=${service}&from=${day}`)))[0].times.map(x => x.start);
+    assert.deepEqual([times[0], times.at(-1)], [600, 840 - 75], 'working time must fit into the day');
+    const { link } = await ok(visitor('guest-book', { service, employee: 1, day, start: 600, contact }));
+    const token = link.split('#guest=')[1];
+    const seen = await ok(visitor('guest-booking', { token, action: 'view' }));
+    assert.deepEqual([seen.end, seen.cents], [645, 2600], 'the client sees only the client time');
+    const booked = (await ok(staff('bookings'))).find(b => b.day === day);
+    assert.deepEqual([booked.end, booked.clientEnd], [675, 645]);
+    await status(owner('bookings', { service, employee: 1, day, start: 660, newClient: contact }), 409);
+    const moved = await ok(visitor('guest-booking', { token, action: 'move', day, start: 705 }));
+    assert.equal(moved.end, 750);
+    assert.equal((await ok(staff('bookings'))).find(b => b.day === day).end, 780);
+    await ok(staff('employee-services', { employee: 1, services: others, addons: [] }));
+    assert.ok(!(await ok(staff('catalog'))).assignments.some(a => a.employee === 1 && a.service === service));
+    await status(staff('my-employee', { employee: 2 }), 403);
+    await ok(owner('my-employee', { employee: 2 }));
+    assert.equal((await ok(owner('catalog'))).user.employee, 2);
+    assert.equal((await owner('manage')).status, 200);
   });
 
   await t.test('theme and logo accept only safe values', async () => {

@@ -6,10 +6,11 @@ import { bookingStartAt, canChangeAsClient, DAY_MS, localNow, today } from './bo
 import { dateLabel } from './public/date-format.js';
 import { runtimeConfig } from './runtime-config.js';
 import { holidayName } from './holidays.js';
+import { frenchAddon, serviceGroups } from './service-list.js';
 
 const config = runtimeConfig();
 const db = new DatabaseSync(config.dbPath);
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 11;
 const THEMES = ['kirss', 'kohv', 'salvei', 'meri', 'lavendel', 'grafiit'];
 const demoOwnerEmail = 'demo@ajora.test';
 db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON');
@@ -50,6 +51,11 @@ transaction(() => {
   if (version < 4) db.exec(readFileSync(new URL('./migrations/004-time-off.sql', import.meta.url), 'utf8'));
   if (version < 5) db.exec(readFileSync(new URL('./migrations/005-business-tools.sql', import.meta.url), 'utf8'));
   if (version < 6) db.exec(readFileSync(new URL('./migrations/006-experience.sql', import.meta.url), 'utf8'));
+  if (version < 7) db.exec(readFileSync(new URL('./migrations/007-services-and-calendar.sql', import.meta.url), 'utf8'));
+  if (version < 8) db.exec(readFileSync(new URL('./migrations/008-employee-rooms.sql', import.meta.url), 'utf8'));
+  if (version < 9) db.exec(readFileSync(new URL('./migrations/009-employee-photos.sql', import.meta.url), 'utf8'));
+  if (version < 10) db.exec(readFileSync(new URL('./migrations/010-employee-prices.sql', import.meta.url), 'utf8'));
+  if (version < 11) db.exec(readFileSync(new URL('./migrations/011-service-profile.sql', import.meta.url), 'utf8'));
 });
 function requireValue(condition, message, status = 400) {
   if (!condition) throw Object.assign(new Error(message), { status });
@@ -121,6 +127,29 @@ function owned(table, business, id) {
   return item;
 }
 
+// Lisab puuduvad teenused failist service-list.js. Sama nimega olemasolevat teenust ei muudeta.
+function importServices(business, people = {}, hideOthers = false) {
+  const existing = new Map(all('SELECT id,name FROM services WHERE business=? AND deleted=0', business).map(service => [service.name.toLowerCase(), service.id]));
+  let position = one('SELECT COALESCE(MAX(position),0) AS last FROM services WHERE business=?', business).last;
+  let added = 0;
+  const kept = [], french = [];
+  for (const [category, services] of serviceGroups) for (const [name, minutes, description = '', addon = false] of services) {
+    let service = existing.get(name.toLowerCase());
+    if (!service) {
+      service = run('INSERT INTO services(business,name,minutes,cents,priced,description,category,position) VALUES (?,?,?,0,0,?,?,?)', business, name, minutes, description, category, ++position).lastInsertRowid;
+      saveLinks('assignments', 'service', service, 'employee', people[category] ?? [], business);
+      if (addon) french.push(service);
+      added++;
+    }
+    kept.push(service);
+  }
+  if (french.length) {
+    const addon = one('SELECT id FROM addons WHERE business=? AND name=?', business, frenchAddon[0])?.id ?? run('INSERT INTO addons(business,name,minutes) VALUES (?,?,?)', business, ...frenchAddon).lastInsertRowid;
+    for (const service of french) run('INSERT OR IGNORE INTO service_addons VALUES (?,?)', service, addon);
+  }
+  if (hideOthers) for (const service of existing.values()) if (!kept.includes(service)) run('UPDATE services SET active=0 WHERE id=?', service);
+  return added;
+}
 const demoPassword = config.demo && transaction(() => {
   if (one('SELECT id FROM businesses WHERE slug=?', 'stuudio-b')) return;
   const generated = randomBytes(18).toString('base64url');
@@ -132,85 +161,172 @@ const demoPassword = config.demo && transaction(() => {
   ]) {
     const employee = run('INSERT INTO employees(business,name) VALUES (?,?)', business, name).lastInsertRowid;
     const serviceId = run('INSERT INTO services(business,name,minutes,cents) VALUES (?,?,?,?)', business, service, minutes, cents).lastInsertRowid;
-    run('INSERT INTO assignments VALUES (?,?)', employee, serviceId);
+    run('INSERT INTO assignments(employee,service) VALUES (?,?)', employee, serviceId);
     for (let day = 1; day <= 5; day++) run('INSERT INTO hours VALUES (?,?,?,?)', employee, day, 540, 1020);
   }
   const supplier = run('INSERT INTO suppliers(business,name) VALUES (?,?)', business, 'Näidistarnija').lastInsertRowid;
   run('INSERT INTO products(business,name,supplier,supplierId,stock,minimum,cost,price) VALUES (?,?,?,?,?,?,?,?)', business, 'Küünenahaõli', 'Näidistarnija', supplier, 3, 5, 400, 900);
   return generated;
 });
+// Demo vanad näidisteenused asendatakse ühe korra päris nimekirjaga. Tegijad võetakse vanade teenuste järgi.
+if (config.demo) transaction(() => {
+  const business = one('SELECT id FROM businesses WHERE slug=?', 'stuudio-b').id;
+  const staff = all('SELECT id FROM employees WHERE business=? AND active=1 ORDER BY id', business).map(employee => employee.id);
+  const doing = name => all('SELECT a.employee AS id FROM assignments a JOIN services s ON s.id=a.service JOIN employees e ON e.id=a.employee WHERE s.business=? AND s.name=? AND e.active=1', business, name).map(row => row.id);
+  // Kui vanu näidisteenuseid enam ei pakuta, on nimekiri juba omaniku käes ja seda ei muudeta.
+  if (!one("SELECT 1 FROM services WHERE business=? AND active=1 AND category='' AND name IN ('Geellakkimine','Pediküür','Lash lift','Klassikaline massaaž')", business)
+    || one("SELECT 1 FROM services WHERE business=? AND category<>''", business)) return;
+  const old = { Küüned: 'Geellakkimine', Pediküür: 'Pediküür', 'Ripsmed ja kulmud': 'Lash lift', Massaaž: 'Klassikaline massaaž' };
+  importServices(business, Object.fromEntries(serviceGroups.map(([category]) => {
+    const people = old[category] ? doing(old[category]) : [];
+    return [category, people.length ? people : staff.slice(0, 1)];
+  })), true);
+});
 
 function canManageEmployee(user, employee) {
   return user?.role === 'owner' || (user?.role === 'staff' && user.employee === employee);
 }
 // Tagastab funktsiooni, mis leiab vahemikuks vaba ruumi: ruumi id, null (ruumi pole vaja) või undefined (kõik hõivatud).
-function roomFinder(business, service, day, excludedBooking = 0) {
-  const rooms = all('SELECT r.id,r.active FROM service_rooms sr JOIN rooms r ON r.id=sr.room WHERE sr.service=? ORDER BY r.id', service);
+// Sobivad ruumid tulevad töötaja ja teenuse järgi. Kui neil ühist ruumi pole, otsustab teenus.
+function roomFinder(business, service, employee, day, excludedBooking = 0) {
+  const own = all('SELECT r.* FROM employee_rooms er JOIN rooms r ON r.id=er.room WHERE er.employee=? AND r.active=1 ORDER BY r.id', employee);
+  const needed = all('SELECT r.* FROM service_rooms sr JOIN rooms r ON r.id=sr.room WHERE sr.service=? ORDER BY r.id', service);
+  const both = needed.filter(room => own.some(item => item.id === room.id));
+  const rooms = both.length ? both : needed.length ? needed : own;
   if (!rooms.length) return () => null;
-  const taken = all("SELECT room,start,end FROM bookings WHERE business=? AND day=? AND status='confirmed' AND room IS NOT NULL AND id<>?", business, day, excludedBooking);
-  return (start, end) => rooms.find(room => room.active && !taken.some(item => item.room === room.id && item.start < end && item.end > start))?.id;
+  const taken = all("SELECT room,employee,start,end FROM bookings WHERE business=? AND day=? AND status='confirmed' AND room IS NOT NULL AND id<>?", business, day, excludedBooking);
+  // Eelistatakse ruumi, kus töötaja sel päeval juba on.
+  const used = room => taken.some(item => item.room === room.id && item.employee === employee);
+  rooms.sort((a, b) => used(b) - used(a));
+  return (start, end) => rooms.find(room => room.active && !taken.some(item => item.room === room.id
+    && (item.start < end && item.end > start || room.daily && item.employee !== employee)))?.id;
 }
-function insertBooking(business, service, employee, client, day, start, note = '') {
-  const end = start + service.minutes;
-  return run('INSERT INTO bookings(business,employee,service,client,day,start,end,cents,room,note) VALUES (?,?,?,?,?,?,?,?,?,?)',
-    business, employee, service.id, client, day, start, end, service.cents, roomFinder(business, service.id, day)(start, end) ?? null, optionalText(note, 500)).lastInsertRowid;
+// Selgitab meeskonnale, kelle käes ruum sel päeval on. Kliendile seda ei näidata.
+function roomTakenBy(business, service, employee, day, excludedBooking = 0) {
+  if (roomFinder(business, service, employee, day, excludedBooking)(0, 0) !== undefined) return null;
+  const rooms = all(`SELECT DISTINCT r.name AS room,e.name AS employee FROM bookings b JOIN rooms r ON r.id=b.room JOIN employees e ON e.id=b.employee
+    WHERE b.business=? AND b.day=? AND b.status='confirmed' AND b.id<>? AND b.employee<>? AND r.daily=1
+    AND (r.id IN (SELECT room FROM employee_rooms WHERE employee=?) OR r.id IN (SELECT room FROM service_rooms WHERE service=?))`, business, day, excludedBooking, employee, employee, service);
+  return rooms.length ? `${rooms.map(item => `${item.room}: sel päeval töötab seal ${item.employee}`).join('. ')}.` : null;
 }
-function slots(business, serviceId, employeeId, day, excludedBooking = 0, managed = false) {
+// Paneb töötaja tulevastele aegadele ruumi. Tagastab aegade arvu, millele ruumi ei jätkunud.
+function assignRooms(business, employee) {
+  const upcoming = all("SELECT * FROM bookings WHERE business=? AND employee=? AND status='confirmed' AND visit IS NULL AND day>=? ORDER BY day,start", business, employee, today());
+  for (const booking of upcoming) run('UPDATE bookings SET room=NULL WHERE id=?', booking.id);
+  let missing = 0;
+  for (const booking of upcoming) {
+    const room = roomFinder(business, booking.service, employee, booking.day, booking.id)(booking.start, booking.end);
+    // Kui vaba ruumi pole, jääb alles senine. Teenusele määratud ruum pole viga ja seda ei loeta puuduvaks.
+    if (room === undefined && !one('SELECT 1 FROM service_rooms WHERE service=? AND room=?', booking.service, booking.room)) missing++;
+    run('UPDATE bookings SET room=? WHERE id=?', room === undefined ? booking.room : room, booking.id);
+  }
+  return missing;
+}
+// Kontrollib, et valitud lisad kuuluvad selle teenuse juurde.
+function chosenAddons(business, service, ids = [], employee = 0) {
+  requireValue(Array.isArray(ids) && ids.length <= 20, 'Kontrolli lisavalikuid.');
+  return [...new Set(ids)].map(id => {
+    const addon = one(`SELECT a.id,a.name,COALESCE(ea.minutes,a.minutes) AS minutes,COALESCE(ea.cents,a.cents) AS cents FROM addons a
+      JOIN service_addons sa ON sa.addon=a.id LEFT JOIN employee_addons ea ON ea.addon=a.id AND ea.employee=?
+      WHERE a.id=? AND a.business=? AND sa.service=? AND a.active=1`, employee, id, business, service);
+    requireValue(addon, 'Lisavalik pole selle teenuse juures saadaval.', 409);
+    return addon;
+  });
+}
+const addonMinutes = addons => addons.reduce((total, addon) => total + addon.minutes, 0);
+// Teenus selle inimese kestuse ja hinnaga.
+function serviceBy(business, service, employee) {
+  const base = owned('services', business, service);
+  const own = one('SELECT minutes,work,cents FROM assignments WHERE service=? AND employee=?', base.id, integer(employee, 1, Number.MAX_SAFE_INTEGER));
+  const minutes = own?.minutes ?? base.minutes;
+  // minutes on aeg kliendile, work on aeg, mis kalendris kinni läheb.
+  return { ...base, minutes, work: Math.max(own?.work ?? minutes, minutes), cents: own?.cents ?? base.cents, priced: own?.cents != null ? 1 : base.priced };
+}
+function insertBooking(business, service, employee, client, day, start, note = '', addons = []) {
+  const end = start + service.work + addonMinutes(addons);
+  const clientEnd = service.work > service.minutes ? end - service.work + service.minutes : null;
+  const cents = service.cents + addons.reduce((total, addon) => total + (addon.cents ?? 0), 0);
+  const priced = Number(Boolean(service.priced) && addons.every(addon => addon.cents !== null));
+  const booking = run('INSERT INTO bookings(business,employee,service,client,day,start,end,cents,room,note,priced,clientEnd) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+    business, employee, service.id, client, day, start, end, cents, roomFinder(business, service.id, employee, day)(start, end) ?? null, optionalText(note, 500), priced, clientEnd).lastInsertRowid;
+  for (const addon of addons) run('INSERT INTO booking_addons(booking,name,minutes,cents) VALUES (?,?,?,?)', booking, addon.name, addon.minutes, addon.cents);
+  return booking;
+}
+// Meeskonna aegade vahemik, kui tööaega pole määratud: kella 6–23.
+const TEAM_RANGE = { start: 360, end: 1380 };
+// Spetsialisti avalik tööaeg sel päeval või null, kui ta ei tööta (vaba päev, puhkus, riigipüha).
+function publicHours(business, employee, day) {
+  if (one('SELECT 1 FROM time_off WHERE business=? AND (employee IS NULL OR employee=?) AND ? BETWEEN firstDay AND lastDay', business, employee, day)) return null;
+  if (one('SELECT closeOnHolidays FROM businesses WHERE id=?', business).closeOnHolidays && holidayName(day)) return null;
+  const weekday = new Date(day).getUTCDay();
+  const hours = one('SELECT start,end FROM hours WHERE employee=? AND weekday=?', employee, weekday);
+  return hours && { ...hours, pause: one('SELECT start,end FROM breaks WHERE employee=? AND weekday=?', employee, weekday) };
+}
+function slots(business, serviceId, employeeId, day, excludedBooking = 0, managed = false, extra = 0, past = false) {
   date(day);
-  const service = owned('services', business, serviceId);
+  const service = serviceBy(business, serviceId, employeeId);
   const employee = owned('employees', business, employeeId);
   const now = Date.now();
   const currentDay = today(localNow(now));
-  if (!service.active || !employee.active || day < currentDay) return [];
-  if (!one('SELECT 1 FROM assignments WHERE employee=? AND service=?', employeeId, serviceId)) return [];
-  if (!managed && employee.maxAdvanceDays !== null && (Date.parse(day) - Date.parse(currentDay)) / DAY_MS > employee.maxAdvanceDays) return [];
-  // Puhkus või suletud ettevõte peatab kogu päeva, ka tänaseks eraldi avatud ajad.
-  if (one('SELECT 1 FROM time_off WHERE business=? AND (employee IS NULL OR employee=?) AND ? BETWEEN firstDay AND lastDay', business, employeeId, day)) return [];
-
-  const ranges = day === currentDay ? all('SELECT start,end FROM same_day_openings WHERE employee=? AND day=?', employeeId, day) : [];
-  const weekday = new Date(day).getUTCDay();
-  const holiday = one('SELECT closeOnHolidays FROM businesses WHERE id=?', business).closeOnHolidays && holidayName(day);
-  const normalHours = !holiday && one('SELECT start,end FROM hours WHERE employee=? AND weekday=?', employeeId, weekday);
-  // Paus kehtib tavagraafikule. Tänaseks eraldi avatud vahemik on teadlik erand.
-  const pause = one('SELECT start,end FROM breaks WHERE employee=? AND weekday=?', employeeId, weekday);
-  const rangesWithPolicy = ranges.map(range => ({ ...range, earliest: now }));
-  if (normalHours && (managed || day !== currentDay || employee.allowSameDay)) {
-    rangesWithPolicy.push({ ...normalHours, pause, earliest: managed ? now : now + employee.minNoticeHours * 3600000 });
-  }
-  if (!rangesWithPolicy.length) return [];
-
   const previous = excludedBooking && owned('bookings', business, excludedBooking);
-  const duration = previous ? previous.end - previous.start : service.minutes;
+  const keepsPlace = managed && previous && previous.employee === employeeId;
+  if (day < currentDay && !past) return [];
+  // Olemasolevat aega saab meeskond tõsta ka siis, kui teenus on vahepeal peidetud.
+  if (!keepsPlace && (!employee.active || (!service.active && !(managed && previous)) || !one('SELECT 1 FROM assignments WHERE employee=? AND service=?', employeeId, serviceId))) return [];
+  const duration = previous ? previous.end - previous.start : service.work + extra;
+
+  let ranges;
+  if (managed) {
+    // Tööaeg, pausid ja puhkus piiravad ainult kliente. Meeskond otsustab ise, millal ta töötab.
+    const hours = one('SELECT start,end FROM hours WHERE employee=? AND weekday=?', employeeId, new Date(day).getUTCDay());
+    ranges = [{ start: Math.min(TEAM_RANGE.start, hours?.start ?? 1440), end: Math.max(TEAM_RANGE.end, hours?.end ?? 0), earliest: now }];
+  } else {
+    if (employee.maxAdvanceDays !== null && (Date.parse(day) - Date.parse(currentDay)) / DAY_MS > employee.maxAdvanceDays) return [];
+    // Puhkus või suletud ettevõte peatab kogu päeva, ka tänaseks eraldi avatud ajad.
+    if (one('SELECT 1 FROM time_off WHERE business=? AND (employee IS NULL OR employee=?) AND ? BETWEEN firstDay AND lastDay', business, employeeId, day)) return [];
+    // Tänaseks eraldi avatud vahemik on teadlik erand tööajast, pausist ja veebibroneerimise seadest.
+    ranges = (day === currentDay ? all('SELECT start,end FROM same_day_openings WHERE employee=? AND day=?', employeeId, day) : []).map(range => ({ ...range, earliest: now }));
+    const hours = employee.online && publicHours(business, employeeId, day);
+    if (hours && (day !== currentDay || employee.allowSameDay)) ranges.push({ ...hours, earliest: now + employee.minNoticeHours * 3600000 });
+  }
+  if (!ranges.length) return [];
+
   const bookings = all("SELECT start,end FROM bookings WHERE business=? AND employee=? AND day=? AND status='confirmed' AND id<>?", business, employeeId, day, excludedBooking);
-  const freeRoom = roomFinder(business, serviceId, day, excludedBooking);
+  const freeRoom = roomFinder(business, serviceId, employeeId, day, excludedBooking);
   const result = new Set();
-  for (const range of rangesWithPolicy) {
+  for (const range of ranges) {
     for (let start = Math.ceil(range.start / 15) * 15; start + duration <= range.end; start += 15) {
-      if (result.has(start) || (previous && day === previous.day && start === previous.start)) continue;
+      if (result.has(start) || (previous && previous.employee === employeeId && day === previous.day && start === previous.start)) continue;
       if (bookings.some(item => item.start < start + duration && item.end > start)) continue;
       if (range.pause && range.pause.start < start + duration && range.pause.end > start) continue;
       if (freeRoom(start, start + duration) === undefined) continue;
       const instant = bookingStartAt(day, start);
-      if (instant !== null && instant > now && instant >= range.earliest) result.add(start);
+      if (instant !== null && (past || (instant > now && instant >= range.earliest))) result.add(start);
     }
   }
   return [...result].sort((a, b) => a - b);
 }
 // Vabad ajad mitme päeva kohta korraga: [{ day, times: [{ start, employees }] }].
-function availability(business, service, employees, from, { excluded = 0, managed = false, days = 14 } = {}) {
+function availability(business, service, employees, from, { excluded = 0, managed = false, addons = [], days = 14 } = {}) {
   date(from);
+  const minutes = excluded ? (({ start, end }) => end - start)(owned('bookings', business, excluded)) : serviceBy(business, service, employees[0] ?? 1).work + addonMinutes(chosenAddons(business, service, addons, employees[0]));
+  const extra = new Map(employees.map(employee => [employee, excluded ? 0 : addonMinutes(chosenAddons(business, service, addons, employee))]));
   return Array.from({ length: days }, (_, index) => {
     const day = new Date(Date.parse(from) + index * DAY_MS).toISOString().slice(0, 10);
     const times = new Map();
-    for (const employee of employees) for (const start of slots(business, service, employee, day, excluded, managed)) {
+    const hours = managed ? publicHours(business, employees[0], day) : null;
+    const outside = start => managed && !(hours && start >= hours.start && start + minutes <= hours.end && !(hours.pause && hours.pause.start < start + minutes && hours.pause.end > start));
+    for (const employee of employees) for (const start of slots(business, service, employee, day, excluded, managed, extra.get(employee))) {
       if (!times.has(start)) times.set(start, []);
       times.get(start).push(employee);
     }
-    return { day, times: [...times].sort((a, b) => a[0] - b[0]).map(([start, ids]) => ({ start, employees: ids })) };
+    const note = managed && !times.size ? roomTakenBy(business, service, employees[0], day, excluded) : null;
+    return { day, ...(note ? { note } : {}), times: [...times].sort((a, b) => a[0] - b[0]).map(([start, ids]) => ({ start, employees: ids, ...(outside(start) ? { outside: true } : {}) })) };
   });
 }
 const startsAt = booking => { const at = bookingStartAt(booking.day, booking.start); return at === null ? null : new Date(at).toISOString(); };
-const bookingQuery = `SELECT b.*, e.name AS employeeName, s.name AS serviceName,
+const bookingQuery = `SELECT b.*, e.name AS employeeName, s.name AS serviceBase,
+    s.name || COALESCE((SELECT ' + ' || group_concat(name, ' + ') FROM booking_addons WHERE booking=b.id), '') AS serviceName,
     CASE WHEN g.user IS NULL THEN u.email ELSE g.email END AS clientEmail,
     p.firstName || ' ' || p.lastName AS clientName, p.phone AS clientPhone, r.name AS roomName,
     (SELECT COALESCE(SUM(cents),0) FROM payments WHERE booking=b.id) AS paidCents
@@ -237,7 +353,7 @@ function scheduleBookingEmails(bookingId, { updated = false, guestToken, notifyS
   if (start === null || start <= now) return;
   const reminder = start - DAY_MS;
   const link = guestToken && publicUrl ? `\n\nPrivaatne broneeringu halduslink (ära jaga):\n${new URL(guestPath(business.slug, guestToken), publicUrl)}` : '';
-  const visit = `${dateLabel(b.day)} kell ${clockTime(b.start)}–${clockTime(b.end)}`;
+  const visit = `${dateLabel(b.day)} kell ${clockTime(b.start)}–${clockTime(b.clientEnd ?? b.end)}`;
   const details = [business.name, business.address && `Aadress: ${business.address}`, `Spetsialist: ${b.employeeName}`, `Teenus: ${b.serviceName}`, visit].filter(Boolean).join('\n');
   const enqueue = (kind, recipient, title, dueAt, body) => run(
     `INSERT INTO booking_emails (id,booking,recipient,subject,body,due,dueAt,kind) VALUES (?,?,?,?,?,?,?,?)
@@ -260,7 +376,7 @@ function sendCancellation(booking, byClient) {
   const b = one(bookingQuery + ' WHERE b.id=?', booking.id);
   if ((bookingStartAt(b.day, b.start) ?? 0) <= Date.now()) return;
   const business = one('SELECT name,phone,email FROM businesses WHERE id=?', b.business);
-  const visit = `Teenus: ${b.serviceName}\nSpetsialist: ${b.employeeName}\n${dateLabel(b.day)} kell ${clockTime(b.start)}–${clockTime(b.end)}`;
+  const visit = `Teenus: ${b.serviceName}\nSpetsialist: ${b.employeeName}\n${dateLabel(b.day)} kell ${clockTime(b.start)}–${clockTime(b.clientEnd ?? b.end)}`;
   const contact = [business.phone, business.email].filter(Boolean).join(', ');
   enqueueMail(b.clientEmail, 'Broneering on tühistatud', `${business.name}\n${visit}${contact ? `\n\nKontakt: ${contact}` : ''}`);
   if (byClient) enqueueMail(one('SELECT notificationEmail FROM employees WHERE id=?', b.employee).notificationEmail, 'Klient tühistas broneeringu', `Klient: ${b.clientName || b.clientEmail}\n${visit}`);
@@ -356,6 +472,14 @@ async function sendOutbox() {
     await postMail(job, () => finish(job.id));
   }
 }
+function imageData(value) {
+  const data = Buffer.from(label(value, 280000), 'base64');
+  // Faili tüüp tuvastatakse sisu, mitte nime järgi. SVG-d ei lubata, sest see võib sisaldada skripti.
+  const type = data.subarray(0, 4).toString('hex') === '89504e47' ? 'image/png' : data.subarray(0, 3).toString('hex') === 'ffd8ff' ? 'image/jpeg'
+    : data.subarray(0, 4).toString() === 'RIFF' && data.subarray(8, 12).toString() === 'WEBP' ? 'image/webp' : null;
+  requireValue(type, 'Pilt peab olema PNG, JPG või WebP.');
+  return { type, data };
+}
 // Asendab spetsialisti kõik pausid: [{ weekday, start, end }].
 function saveBreaks(employee, days) {
   requireValue(Array.isArray(days) && days.length <= 7, 'Kontrolli pause.');
@@ -367,8 +491,10 @@ function saveBreaks(employee, days) {
 }
 function saveLinks(table, ownColumn, own, column, ids, business) {
   requireValue(Array.isArray(ids), 'Kontrolli valikuid.');
-  run(`DELETE FROM ${table} WHERE ${ownColumn}=?`, own);
-  for (const other of new Set(ids)) run(`INSERT INTO ${table}(${ownColumn},${column}) VALUES (?,?)`, own, owned(`${column}s`, business, other).id);
+  const chosen = new Set(ids);
+  // Alles jäävaid seoseid ei puudutata, sest nende küljes võib olla teenindaja oma hind.
+  for (const row of all(`SELECT ${column} AS id FROM ${table} WHERE ${ownColumn}=?`, own)) if (!chosen.has(row.id)) run(`DELETE FROM ${table} WHERE ${ownColumn}=? AND ${column}=?`, own, row.id);
+  for (const other of chosen) run(`INSERT OR IGNORE INTO ${table}(${ownColumn},${column}) VALUES (?,?)`, own, owned(`${column}s`, business, other).id);
 }
 function addPayment(booking, cents, method) {
   requireValue(['cash', 'card', 'transfer', 'other'].includes(method), 'Vali makseviis.');
@@ -384,7 +510,8 @@ function bookingChanges(business, user, body, guestToken) {
     // Tasutuks märkimine lisab puuduoleva summa maksena, tasumata märkimine eemaldab kõik maksed.
     const received = one('SELECT COALESCE(SUM(cents),0) AS total FROM payments WHERE booking=?', booking.id).total;
     if (body.paid !== true) run('DELETE FROM payments WHERE booking=?', booking.id);
-    else if (received < booking.cents) addPayment(booking, booking.cents - received, body.method ?? 'other');
+    else requireValue(booking.priced, 'Määra enne broneeringu hind.', 409);
+    if (body.paid === true && received < booking.cents) addPayment(booking, booking.cents - received, body.method ?? 'other');
     run('UPDATE bookings SET paid=? WHERE id=?', body.paid === true ? 1 : 0, booking.id);
     return;
   }
@@ -392,9 +519,17 @@ function bookingChanges(business, user, body, guestToken) {
     requireValue(user.role !== 'client', 'Juurdepääs puudub.', 403);
     const received = one('SELECT COALESCE(SUM(cents),0) AS total FROM payments WHERE booking=?', booking.id).total;
     const amount = integer(body.cents, 1, 10000000);
-    requireValue(received + amount <= booking.cents, 'Makse on suurem kui tasumata summa.', 409);
+    requireValue(!booking.priced || received + amount <= booking.cents, 'Makse on suurem kui tasumata summa.', 409);
     addPayment(booking, amount, body.method);
-    run('UPDATE bookings SET paid=? WHERE id=?', Number(received + amount >= booking.cents), booking.id);
+    run('UPDATE bookings SET paid=? WHERE id=?', Number(Boolean(booking.priced) && received + amount >= booking.cents), booking.id);
+    return;
+  }
+  if (body.action === 'price') {
+    requireValue(user.role !== 'client', 'Juurdepääs puudub.', 403);
+    const received = one('SELECT COALESCE(SUM(cents),0) AS total FROM payments WHERE booking=?', booking.id).total;
+    const cents = integer(body.cents, 0, 10000000);
+    requireValue(cents >= received, 'Hind ei saa olla väiksem kui juba tasutud summa.', 409);
+    run('UPDATE bookings SET cents=?,priced=1,paid=? WHERE id=?', cents, Number(received > 0 && received >= cents), booking.id);
     return;
   }
   if (body.action === 'visit') {
@@ -402,7 +537,7 @@ function bookingChanges(business, user, body, guestToken) {
     return setVisit(booking, body.visit);
   }
   requireValue(!booking.visit, 'Toimunud või mitteilmumisega külastust ei saa muuta.', 409);
-  requireValue(!booking.paid, 'Enne tasutud broneeringu muutmist vaata makse staatus üle.', 409);
+  requireValue(!booking.paid || (body.action === 'move' && user.role !== 'client'), 'Enne tasutud broneeringu muutmist vaata makse staatus üle.', 409);
   if (user.role === 'client') requireValue(canChangeAsClient(booking), 'Broneeringut saab muuta või tühistada vähemalt 24 tundi enne selle algust.', 409);
   if (body.action === 'cancel') {
     requireValue(!one('SELECT id FROM payments WHERE booking=?', booking.id), user.role === 'client'
@@ -413,11 +548,14 @@ function bookingChanges(business, user, body, guestToken) {
     return;
   }
   requireValue(body.action === 'move', 'Tundmatu toiming.');
-  const available = slots(business, booking.service, booking.employee, body.day, booking.id, user.role !== 'client');
-  requireValue(available.includes(body.start), 'See aeg pole vaba.', 409);
+  const employee = body.employee ?? booking.employee;
+  requireValue(employee === booking.employee || user.role === 'owner', 'Teise inimese kalendrisse saab aja tõsta ainult omanik.', 403);
+  const available = slots(business, booking.service, employee, body.day, booking.id, user.role !== 'client', 0, user.role !== 'client');
+  requireValue(available.includes(body.start), user.role !== 'client' && roomTakenBy(business, booking.service, employee, body.day, booking.id) || 'See aeg pole vaba.', 409);
   const duration = booking.end - booking.start;
-  const room = roomFinder(business, booking.service, body.day, booking.id)(body.start, body.start + duration) ?? null;
-  run('UPDATE bookings SET day=?,start=?,end=?,room=? WHERE id=?', body.day, body.start, body.start + duration, room, booking.id);
+  const room = roomFinder(business, booking.service, employee, body.day, booking.id)(body.start, body.start + duration) ?? null;
+  run('UPDATE bookings SET employee=?,day=?,start=?,end=?,clientEnd=?,room=? WHERE id=?', employee, body.day, body.start, body.start + duration,
+    booking.clientEnd === null ? null : body.start + booking.clientEnd - booking.start, room, booking.id);
   run('DELETE FROM booking_emails WHERE booking=?', booking.id);
   scheduleBookingEmails(booking.id, { updated: true, guestToken });
 }
@@ -459,7 +597,7 @@ async function api(req, res, url) {
   const post = req.method === 'POST';
   requireValue(post || req.method === 'GET', 'Meetod ei ole toetatud.', 405);
   if (post) requireValue(req.headers['content-type']?.split(';')[0] === 'application/json', 'Vajalik on JSON-päring.', 415);
-  const body = post ? await bodyOf(req, route === '/api/branding' ? 300000 : undefined) : {};
+  const body = post ? await bodyOf(req, ['/api/branding', '/api/employee-photo'].includes(route) ? 300000 : undefined) : {};
   if (post && route === '/api/logout') {
     if (token) run('DELETE FROM sessions WHERE token=?', tokenHash(token));
     res.setHeader('Set-Cookie', cookie('', 0));
@@ -528,8 +666,13 @@ async function api(req, res, url) {
         name: user.role === 'client' ? one('SELECT firstName FROM client_profiles WHERE user=?', user.id)?.firstName : one('SELECT name FROM employees WHERE id=?', user.employee)?.name },
       logo: one('SELECT updated FROM business_logos WHERE business=?', business.id)?.updated ?? null,
       lowStock: user?.role === 'owner' ? one('SELECT COUNT(*) AS total FROM products WHERE business=? AND active=1 AND stock<minimum', business.id).total : 0,
-      services: all('SELECT * FROM services WHERE business=? AND active=1 ORDER BY id', business.id),
-      employees: all(`SELECT id,name,title,minNoticeHours,allowSameDay,maxAdvanceDays FROM employees WHERE business=? AND active=1 ORDER BY id`, business.id),
+      services: all('SELECT * FROM services WHERE business=? AND active=1 ORDER BY position,id', business.id),
+      addons: all('SELECT id,name,minutes,cents FROM addons WHERE business=? AND active=1 ORDER BY id', business.id),
+      serviceAddons: all('SELECT sa.* FROM service_addons sa JOIN addons a ON a.id=sa.addon WHERE a.business=? AND a.active=1', business.id),
+      employees: all(`SELECT id,name,title,photo,minNoticeHours,allowSameDay,maxAdvanceDays,
+        (online OR EXISTS (SELECT 1 FROM same_day_openings o WHERE o.employee=employees.id AND o.day=?)) AS online
+        FROM employees WHERE business=? AND active=1 ORDER BY id`, today(), business.id),
+      employeeAddons: all('SELECT ea.* FROM employee_addons ea JOIN employees e ON e.id=ea.employee WHERE e.business=?', business.id),
       assignments: all('SELECT a.* FROM assignments a JOIN employees e ON e.id=a.employee WHERE e.business=?', business.id)
     };
   }
@@ -549,10 +692,11 @@ async function api(req, res, url) {
   if (post && route === '/api/guest-book') {
     limitRequests(req, guestAttempts, 10);
     return transaction(() => {
-      const service = owned('services', id, body.service);
-      requireValue(slots(id, service.id, body.employee, body.day).includes(body.start), 'See aeg pole vaba.', 409);
+      const service = serviceBy(id, body.service, body.employee);
+      const addons = chosenAddons(id, service.id, body.addons, body.employee);
+      requireValue(slots(id, service.id, body.employee, body.day, 0, false, addonMinutes(addons)).includes(body.start), 'See aeg pole vaba.', 409);
       const client = createGuest(id, body.contact, true);
-      const booking = insertBooking(id, service, body.employee, client, body.day, body.start, body.note);
+      const booking = insertBooking(id, service, body.employee, client, body.day, body.start, body.note, addons);
       const token = newGuestLink(booking);
       scheduleBookingEmails(booking, { guestToken: token });
       return { link: guestPath(slug, token) };
@@ -566,8 +710,9 @@ async function api(req, res, url) {
       requireValue(booking && (bookingStartAt(booking.day, booking.start) ?? 0) > Date.now(), 'Broneeringu link ei kehti enam.', 404);
       return booking;
     };
-    const summary = ({ day, start, end, cents, status, paid, employeeName, serviceName }) => ({
-      startsAt: startsAt({ day, start }), day, start, end, cents, status, paid, employeeName, serviceName, canChange: canChangeAsClient({ day, start, status, paid })
+    const summary = ({ day, start, end, clientEnd, cents, status, paid, priced, employeeName, serviceName }) => ({
+      priced,
+      startsAt: startsAt({ day, start }), day, start, end: clientEnd ?? end, cents, status, paid, employeeName, serviceName, canChange: canChangeAsClient({ day, start, status, paid })
     });
     if (action === 'view') return summary(findBooking());
     if (action === 'slots' || action === 'availability') {
@@ -597,10 +742,10 @@ async function api(req, res, url) {
       if (user.role === 'client') requireValue(canChangeAsClient(booking), 'Seda broneeringut ei saa enam muuta.', 409);
     }
     if (route === '/api/slots') return slots(id, service, employee, url.searchParams.get('day'), bookingId || 0, managed);
-    owned('services', id, service);
+    const addons = (url.searchParams.get('addons') || '').split(',').filter(Boolean).map(Number);
     // Ilma spetsialistita otsitakse aegu kõigi seast, kes seda teenust teevad.
     const employees = employee ? [employee] : all('SELECT e.id FROM employees e JOIN assignments a ON a.employee=e.id WHERE e.business=? AND e.active=1 AND a.service=? ORDER BY e.id', id, service).map(row => row.id);
-    return availability(id, service, employees, url.searchParams.get('from'), { excluded: bookingId || 0, managed });
+    return availability(id, service, employees, url.searchParams.get('from'), { excluded: bookingId || 0, managed, addons });
   }
   requireValue(user, 'Logi jätkamiseks sisse.', 401);
   if (post && route === '/api/password') {
@@ -618,8 +763,79 @@ async function api(req, res, url) {
     requireValue(user.role === 'client', 'Juurdepääs puudub.', 403);
     return { ettevote: business.name, epost: user.email,
       andmed: one('SELECT firstName,lastName,phone,birthDate FROM client_profiles WHERE user=?', user.id) ?? null,
-      broneeringud: all(bookingQuery + ' WHERE b.client=? ORDER BY b.day,b.start', user.id).map(({ day, start, end, serviceName, employeeName, cents, paidCents, status, visit, note }) =>
-        ({ day, start: clockTime(start), end: clockTime(end), serviceName, employeeName, cents, paidCents, status, visit, note })) };
+      broneeringud: all(bookingQuery + ' WHERE b.client=? ORDER BY b.day,b.start', user.id).map(({ day, start, end, clientEnd, serviceName, employeeName, cents, paidCents, status, visit, note }) =>
+        ({ day, start: clockTime(start), end: clockTime(clientEnd ?? end), serviceName, employeeName, cents, paidCents, status, visit, note })) };
+  }
+  if (post && route === '/api/my-employee') {
+    // Omanik, kes ise ka teenuseid teeb, seob oma konto endaga meeskonnas.
+    requireValue(user.role === 'owner', 'Juurdepääs puudub.', 403);
+    run('UPDATE users SET employee=? WHERE id=?', body.employee === null ? null : owned('employees', id, body.employee).id, user.id);
+    return {};
+  }
+  if (post && route === '/api/week-hours') {
+    // Kogu nädal korraga: [{ weekday, start, end, pause?: { start, end } }]. Puuduv päev on vaba päev.
+    requireValue(canManageEmployee(user, body.employee), 'Juurdepääs puudub.', 403);
+    return transaction(() => {
+      const employee = owned('employees', id, body.employee);
+      requireValue(Array.isArray(body.days) && body.days.length <= 7, 'Kontrolli tööaegu.');
+      run('DELETE FROM hours WHERE employee=?', employee.id);
+      for (const day of body.days) {
+        const start = integer(day?.start, 0, 1439);
+        const end = integer(day.end, start + 1, 1440);
+        requireValue(!day.pause || (day.pause.start >= start && day.pause.end <= end), 'Paus peab jääma tööaja sisse.');
+        run('INSERT OR REPLACE INTO hours VALUES (?,?,?,?)', employee.id, integer(day.weekday, 0, 6), start, end);
+      }
+      saveBreaks(employee.id, body.days.filter(day => day.pause).map(day => ({ weekday: day.weekday, ...day.pause })));
+      return {};
+    });
+  }
+  if (post && route === '/api/employee-services') {
+    // Teenindaja profiil: mida ta teeb, aeg kliendile, tegelik tööaeg ja hind. null = üldine väärtus.
+    requireValue(canManageEmployee(user, body.employee), 'Juurdepääs puudub.', 403);
+    return transaction(() => {
+      const employee = owned('employees', id, body.employee);
+      const value = (item, low, high) => item === null ? null : integer(item, low, high);
+      for (const list of [body.services, body.addons]) requireValue(Array.isArray(list) && list.length <= 500, 'Kontrolli teenuseid.');
+      // Peidetud teenuseid profiilis ei näe, seega jäävad need seosed puutumata.
+      const hidden = all('SELECT a.service FROM assignments a JOIN services s ON s.id=a.service WHERE a.employee=? AND s.active=0', employee.id).map(row => row.service);
+      saveLinks('assignments', 'employee', employee.id, 'service', [...body.services.map(item => item.id), ...hidden], id);
+      for (const item of body.services) {
+        const service = owned('services', id, item.id);
+        const minutes = value(item.minutes, 5, 720), work = value(item.work, 5, 960);
+        requireValue(work === null || work >= (minutes ?? service.minutes), `${service.name}: sinu tööaeg ei saa olla lühem kui aeg kliendile.`);
+        run('UPDATE assignments SET minutes=?,work=?,cents=? WHERE employee=? AND service=?', minutes, work, value(item.cents, 0, 10000000), employee.id, service.id);
+      }
+      for (const item of body.addons) run('INSERT OR REPLACE INTO employee_addons VALUES (?,?,?,?)', employee.id, owned('addons', id, item.id).id, value(item.minutes, 0, 240), value(item.cents, 0, 10000000));
+      return {};
+    });
+  }
+  if (post && route === '/api/employee-prices') {
+    // Inimese oma hinnakiri. Tühi (null) kestus või hind tähendab üldist hinnakirja.
+    requireValue(canManageEmployee(user, body.employee), 'Juurdepääs puudub.', 403);
+    return transaction(() => {
+      const employee = owned('employees', id, body.employee);
+      const value = (item, low, high) => item === null ? null : integer(item, low, high);
+      for (const list of [body.services, body.addons]) requireValue(Array.isArray(list) && list.length <= 500, 'Kontrolli hinnakirja.');
+      for (const item of body.services) {
+        const changed = run('UPDATE assignments SET minutes=?,cents=? WHERE employee=? AND service=?', value(item.minutes, 5, 720), value(item.cents, 0, 10000000), employee.id, owned('services', id, item.id).id);
+        requireValue(changed.changes, 'See inimene seda teenust ei tee.', 409);
+      }
+      for (const item of body.addons) run('INSERT OR REPLACE INTO employee_addons VALUES (?,?,?,?)', employee.id, owned('addons', id, item.id).id, value(item.minutes, 0, 240), value(item.cents, 0, 10000000));
+      return {};
+    });
+  }
+  if (post && route === '/api/employee-photo') {
+    requireValue(canManageEmployee(user, body.employee), 'Juurdepääs puudub.', 403);
+    return transaction(() => {
+      const employee = owned('employees', id, body.employee);
+      run('DELETE FROM employee_photos WHERE employee=?', employee.id);
+      if (body.photo !== null) {
+        const { type, data } = imageData(body.photo);
+        run('INSERT INTO employee_photos VALUES (?,?,?)', employee.id, type, data);
+      }
+      run('UPDATE employees SET photo=? WHERE id=?', body.photo === null ? null : Date.now(), employee.id);
+      return {};
+    });
   }
   if (!post && route === '/api/today') {
     requireValue(user.role !== 'client', 'Juurdepääs puudub.', 403);
@@ -637,11 +853,13 @@ async function api(req, res, url) {
       const currentDay = today();
       return { today: currentDay, employees: all(`SELECT * FROM employees WHERE business=?${staffFilter} ORDER BY name`, ...args)
         .map(employee => ({ ...employee, openings: all('SELECT id,start,end FROM same_day_openings WHERE employee=? AND day=? ORDER BY start', employee.id, currentDay),
+          rooms: all('SELECT room FROM employee_rooms WHERE employee=?', employee.id).map(row => row.room),
           hours: all('SELECT weekday,start,end FROM hours WHERE employee=?', employee.id),
           workdays: all('SELECT weekday FROM hours WHERE employee=? ORDER BY (weekday+6)%7', employee.id).map(row => row.weekday),
           breaks: all('SELECT weekday,start,end FROM breaks WHERE employee=? ORDER BY (weekday+6)%7', employee.id),
           timeOff: all('SELECT id,firstDay,lastDay FROM time_off WHERE employee=? AND lastDay>=? ORDER BY firstDay', employee.id, currentDay) })),
         closures: all('SELECT id,firstDay,lastDay FROM time_off WHERE business=? AND employee IS NULL AND lastDay>=? ORDER BY firstDay', id, currentDay),
+        rooms: all('SELECT id,name,active,daily FROM rooms WHERE business=? ORDER BY name', id),
         closeOnHolidays: Boolean(business.closeOnHolidays) };
     }
     // employee: null tähendab kogu ettevõtet ja seda saab muuta ainult omanik.
@@ -672,6 +890,10 @@ async function api(req, res, url) {
         return {};
       }
       const employee = owned('employees', id, body.employee);
+      if (body.action === 'rooms') {
+        saveLinks('employee_rooms', 'employee', employee.id, 'room', body.rooms, id);
+        return { missing: assignRooms(id, employee.id) };
+      }
       if (body.action === 'breaks') {
         saveBreaks(employee.id, body.days);
         return {};
@@ -697,6 +919,10 @@ async function api(req, res, url) {
         requireValue(typeof body.allowSameDay === 'boolean', 'Vali tänase broneerimise seade.');
         const advance = body.maxAdvanceDays === null ? null : integer(body.maxAdvanceDays, 0, 730);
         run('UPDATE employees SET minNoticeHours=?,allowSameDay=?,maxAdvanceDays=? WHERE id=?', notice, Number(body.allowSameDay), advance, employee.id);
+        if (body.online !== undefined) {
+          requireValue(typeof body.online === 'boolean', 'Vali veebibroneerimise seade.');
+          run('UPDATE employees SET online=? WHERE id=?', Number(body.online), employee.id);
+        }
         return {};
       }
       const now = Date.now();
@@ -746,7 +972,7 @@ async function api(req, res, url) {
     const condition = { owner: '', staff: ' AND b.employee=?', client: ' AND b.client=?' }[user.role];
     const args = { owner: [], staff: [user.employee], client: [user.id] }[user.role];
     const bookings = all(bookingQuery + ' WHERE b.business=?' + condition + ' ORDER BY b.day DESC,b.start', id, ...args);
-    if (user.role === 'client') for (const booking of bookings) Object.assign(booking, { canChange: canChangeAsClient(booking), startsAt: startsAt(booking) });
+    if (user.role === 'client') for (const booking of bookings) Object.assign(booking, { end: booking.clientEnd ?? booking.end, canChange: canChangeAsClient(booking), startsAt: startsAt(booking) });
     return bookings;
   }
   if (post && route === '/api/bookings') {
@@ -765,13 +991,14 @@ async function api(req, res, url) {
           client = account.id;
         }
       }
-      const service = owned('services', id, body.service);
+      const service = serviceBy(id, body.service, body.employee);
+      const addons = chosenAddons(id, service.id, body.addons, body.employee);
       const repeats = integer(body.repeats ?? 1, 1, 12);
       const firstDay = new Date(date(body.day));
       for (let index = 0; index < repeats; index++) {
         const day = new Date(firstDay.getTime() + index * 604800000).toISOString().slice(0, 10);
-        requireValue(slots(id, service.id, body.employee, day, 0, managed).includes(body.start), `Aeg pole vaba (${dateLabel(day)}).`, 409);
-        const booking = insertBooking(id, service, body.employee, client, day, body.start, body.note);
+        requireValue(slots(id, service.id, body.employee, day, 0, managed, addonMinutes(addons)).includes(body.start), managed && roomTakenBy(id, service.id, body.employee, day) || `Aeg pole vaba (${dateLabel(day)}).`, 409);
+        const booking = insertBooking(id, service, body.employee, client, day, body.start, body.note, addons);
         scheduleBookingEmails(booking);
       }
       return { count: repeats };
@@ -780,13 +1007,16 @@ async function api(req, res, url) {
   if (post && route === '/api/booking-action') return transaction(() => bookingChanges(id, user, body) ?? {});
   requireValue(user.role === 'owner', 'Juurdepääs puudub.', 403);
   if (!post && route === '/api/manage') return {
-    services: all('SELECT * FROM services WHERE business=? ORDER BY id', id),
+    services: all('SELECT * FROM services WHERE business=? AND deleted=0 ORDER BY position,id', id),
+    addons: all('SELECT * FROM addons WHERE business=? ORDER BY id', id),
+    serviceAddons: all('SELECT sa.* FROM service_addons sa JOIN addons a ON a.id=sa.addon WHERE a.business=?', id),
     employees: all('SELECT * FROM employees WHERE business=? ORDER BY id', id),
     hours: all('SELECT h.* FROM hours h JOIN employees e ON e.id=h.employee WHERE e.business=? ORDER BY h.employee,(h.weekday+6)%7', id),
     products: all('SELECT p.*,s.name AS supplierName FROM products p LEFT JOIN suppliers s ON s.id=p.supplierId WHERE p.business=? ORDER BY p.active DESC,p.name', id),
     suppliers: all('SELECT * FROM suppliers WHERE business=? ORDER BY name', id),
     serviceProducts: all('SELECT sp.* FROM service_products sp JOIN services s ON s.id=sp.service WHERE s.business=?', id),
     rooms: all('SELECT * FROM rooms WHERE business=? ORDER BY name', id),
+    employeeRooms: all('SELECT er.* FROM employee_rooms er JOIN rooms r ON r.id=er.room WHERE r.business=?', id),
     serviceRooms: all('SELECT sr.* FROM service_rooms sr JOIN rooms r ON r.id=sr.room WHERE r.business=?', id),
     payments: all('SELECT p.* FROM payments p JOIN bookings b ON b.id=p.booking WHERE b.business=? ORDER BY p.day', id),
     accounts: all("SELECT id,email,employee FROM users WHERE business=? AND role='staff' ORDER BY email", id),
@@ -869,13 +1099,56 @@ async function api(req, res, url) {
         run('DELETE FROM outbox WHERE recipient=?', contactEmail);
         break;
       }
+      case '/api/addon': {
+        const values = [label(body.name), integer(body.minutes, 0, 240), body.cents === null ? null : integer(body.cents, 0, 10000000), body.active === false ? 0 : 1];
+        let addon = body.id;
+        if (addon) {
+          owned('addons', id, addon);
+          run('UPDATE addons SET name=?,minutes=?,cents=?,active=? WHERE id=?', ...values, addon);
+        } else addon = run('INSERT INTO addons(name,minutes,cents,active,business) VALUES (?,?,?,?,?)', ...values, id).lastInsertRowid;
+        if (body.services !== undefined) saveLinks('service_addons', 'addon', addon, 'service', body.services, id);
+        return { id: addon };
+      }
+      case '/api/delete-service': {
+        const service = owned('services', id, body.id).id;
+        requireValue(!one("SELECT id FROM bookings WHERE service=? AND status='confirmed' AND visit IS NULL AND day>=?", service, today()), 'Sellel teenusel on tulevasi broneeringuid. Tühista need enne või peida teenus.', 409);
+        for (const table of ['assignments', 'service_rooms', 'service_addons', 'service_products']) run(`DELETE FROM ${table} WHERE service=?`, service);
+        // Varasemate broneeringutega teenus jääb aruannete jaoks andmebaasi, aga pole enam kuskil näha.
+        if (one('SELECT id FROM bookings WHERE service=?', service)) run('UPDATE services SET active=0,deleted=1 WHERE id=?', service);
+        else run('DELETE FROM services WHERE id=?', service);
+        break;
+      }
+      case '/api/delete-addon': {
+        const addon = owned('addons', id, body.id).id;
+        for (const table of ['service_addons', 'employee_addons']) run(`DELETE FROM ${table} WHERE addon=?`, addon);
+        run('DELETE FROM addons WHERE id=?', addon);
+        break;
+      }
+      case '/api/price-list': {
+        // Hinnakiri korraga: cents null tähendab, et hind on täpsustamisel.
+        for (const table of ['services', 'addons']) {
+          requireValue(Array.isArray(body[table]) && body[table].length <= 500, 'Kontrolli hinnakirja.');
+          for (const item of body[table]) {
+            const cents = item.cents === null ? null : integer(item.cents, 0, 10000000);
+            owned(table, id, item.id);
+            if (table === 'services') run('UPDATE services SET minutes=?,cents=?,priced=? WHERE id=?', integer(item.minutes, 5, 720), cents ?? 0, Number(cents !== null), item.id);
+            else run('UPDATE addons SET minutes=?,cents=? WHERE id=?', integer(item.minutes, 0, 240), cents, item.id);
+          }
+        }
+        break;
+      }
+      case '/api/import-services': {
+        return { added: importServices(id, body.people, body.hideOthers === true) };
+      }
       case '/api/room': {
         const values = [label(body.name), body.active === false ? 0 : 1];
-        if (body.id) {
-          owned('rooms', id, body.id);
-          run('UPDATE rooms SET name=?,active=? WHERE id=?', ...values, body.id);
-        } else run('INSERT INTO rooms(name,active,business) VALUES (?,?,?)', ...values, id);
-        break;
+        const room = body.id ? owned('rooms', id, body.id).id : run('INSERT INTO rooms(name,active,business) VALUES (?,?,?)', ...values, id).lastInsertRowid;
+        run('UPDATE rooms SET name=?,active=? WHERE id=?', ...values, room);
+        if (body.daily !== undefined) run('UPDATE rooms SET daily=? WHERE id=?', Number(body.daily === true), room);
+        if (body.employees === undefined) return { id: room, missing: 0 };
+        const before = all('SELECT employee FROM employee_rooms WHERE room=?', room).map(row => row.employee);
+        saveLinks('employee_rooms', 'room', room, 'employee', body.employees, id);
+        return { id: room, missing: [...new Set([...before, ...body.employees])].reduce((total, employee) => total + assignRooms(id, employee), 0) };
       }
       case '/api/supplier': {
         const values = [label(body.name), optionalText(body.contact, 100), optionalEmail(body.email), body.phone ? phoneNumber(body.phone) : ''];
@@ -895,15 +1168,16 @@ async function api(req, res, url) {
         break;
       }
       case '/api/service': {
-        const values = [label(body.name), integer(body.minutes, 5, 720), integer(body.cents, 0, 10000000), body.active === false ? 0 : 1];
+        const values = [label(body.name), integer(body.minutes, 5, 720), integer(body.cents ?? 0, 0, 10000000), Number(body.cents !== null), body.active === false ? 0 : 1];
         let service = body.id;
         if (service) {
           owned('services', id, service);
-          run('UPDATE services SET name=?,minutes=?,cents=?,active=? WHERE id=?', ...values, service);
-        } else service = run('INSERT INTO services(name,minutes,cents,active,business) VALUES (?,?,?,?,?)', ...values, id).lastInsertRowid;
+          run('UPDATE services SET name=?,minutes=?,cents=?,priced=?,active=? WHERE id=?', ...values, service);
+        } else service = run('INSERT INTO services(name,minutes,cents,priced,active,business,position) VALUES (?,?,?,?,?,?,(SELECT COALESCE(MAX(position),0)+1 FROM services WHERE business=?))', ...values, id, id).lastInsertRowid;
         if (body.description !== undefined) run('UPDATE services SET description=? WHERE id=?', optionalText(body.description, 500), service);
         if (body.category !== undefined) run('UPDATE services SET category=? WHERE id=?', optionalText(body.category, 60), service);
         if (body.rooms !== undefined) saveLinks('service_rooms', 'service', service, 'room', body.rooms, id);
+        if (body.addons !== undefined) saveLinks('service_addons', 'service', service, 'addon', body.addons, id);
         if (body.employees !== undefined) saveLinks('assignments', 'service', service, 'employee', body.employees, id);
         if (body.products !== undefined) {
           requireValue(Array.isArray(body.products), 'Kontrolli materjale.');
@@ -923,20 +1197,6 @@ async function api(req, res, url) {
         if (body.services !== undefined) saveLinks('assignments', 'employee', employee, 'service', body.services, id);
         return { id: employee };
       }
-      case '/api/week-hours': {
-        // Kogu nädal korraga: [{ weekday, start, end, pause?: { start, end } }]. Puuduv päev on vaba päev.
-        const employee = owned('employees', id, body.employee);
-        requireValue(Array.isArray(body.days) && body.days.length <= 7, 'Kontrolli tööaegu.');
-        run('DELETE FROM hours WHERE employee=?', employee.id);
-        for (const day of body.days) {
-          const start = integer(day?.start, 0, 1439);
-          const end = integer(day.end, start + 1, 1440);
-          requireValue(!day.pause || (day.pause.start >= start && day.pause.end <= end), 'Paus peab jääma tööaja sisse.');
-          run('INSERT OR REPLACE INTO hours VALUES (?,?,?,?)', employee.id, integer(day.weekday, 0, 6), start, end);
-        }
-        saveBreaks(employee.id, body.days.filter(day => day.pause).map(day => ({ weekday: day.weekday, ...day.pause })));
-        break;
-      }
       case '/api/branding': {
         if (body.theme !== undefined) {
           requireValue(THEMES.includes(body.theme), 'Vali värviteema.');
@@ -944,11 +1204,7 @@ async function api(req, res, url) {
         }
         if (body.logo === null) run('DELETE FROM business_logos WHERE business=?', id);
         else if (body.logo !== undefined) {
-          const data = Buffer.from(label(body.logo, 280000), 'base64');
-          // Faili tüüp tuvastatakse sisu, mitte nime järgi. SVG-d ei lubata, sest see võib sisaldada skripti.
-          const type = data.subarray(0, 4).toString('hex') === '89504e47' ? 'image/png' : data.subarray(0, 3).toString('hex') === 'ffd8ff' ? 'image/jpeg'
-            : data.subarray(0, 4).toString() === 'RIFF' && data.subarray(8, 12).toString() === 'WEBP' ? 'image/webp' : null;
-          requireValue(type, 'Logo peab olema PNG, JPG või WebP pilt.');
+          const { type, data } = imageData(body.logo);
           run('INSERT OR REPLACE INTO business_logos VALUES (?,?,?,?)', id, type, data, Date.now());
         }
         break;
@@ -965,7 +1221,7 @@ async function api(req, res, url) {
         const employee = owned('employees', id, body.employee);
         const service = owned('services', id, body.service);
         if (body.remove) run('DELETE FROM assignments WHERE employee=? AND service=?', employee.id, service.id);
-        else run('INSERT OR IGNORE INTO assignments VALUES (?,?)', employee.id, service.id);
+        else run('INSERT OR IGNORE INTO assignments(employee,service) VALUES (?,?)', employee.id, service.id);
         break;
       }
       case '/api/hours': {
@@ -1028,9 +1284,9 @@ http.createServer(async (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
       res.end(JSON.stringify(await api(req, res, url)));
       if (req.method === 'POST') void deliverEmails();
-    } else if (url.pathname === '/logo' && req.method === 'GET') {
-      const logo = one('SELECT l.type,l.data FROM business_logos l JOIN businesses b ON b.id=l.business WHERE b.slug=?', url.searchParams.get('company') || '');
-      requireValue(logo, 'Logo puudub.', 404);
+    } else if (['/logo', '/photo'].includes(url.pathname) && req.method === 'GET') {
+      const logo = url.pathname === '/photo' ? one('SELECT type,data FROM employee_photos WHERE employee=?', Number(url.searchParams.get('employee')) || 0) : one('SELECT l.type,l.data FROM business_logos l JOIN businesses b ON b.id=l.business WHERE b.slug=?', url.searchParams.get('company') || '');
+      requireValue(logo, 'Pilti ei leitud.', 404);
       res.setHeader('Content-Type', logo.type);
       res.setHeader('Cache-Control', 'public, max-age=86400');
       res.end(logo.data);

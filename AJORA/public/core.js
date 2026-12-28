@@ -10,6 +10,37 @@ const months = ['jaanuar', 'veebruar', 'märts', 'aprill', 'mai', 'juuni', 'juul
 
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 export const money = cents => new Intl.NumberFormat('et-EE', { style: 'currency', currency: 'EUR' }).format(cents / 100);
+// Hind või selge märge, et omanik pole seda veel määranud.
+export const price = item => item.priced === 0 ? 'Hind täpsustamisel' : money(item.cents);
+// Teenuse ja valitud lisade kestus ning hind konkreetse inimese juures.
+export function offer(service, person, chosen = []) {
+  const { assignments, employeeAddons } = app.catalog;
+  const own = assignments.find(a => a.employee === person && a.service === service.id);
+  const sum = { minutes: own?.minutes ?? service.minutes, cents: own?.cents ?? service.cents, priced: own?.cents != null ? 1 : service.priced };
+  for (const addon of chosen) {
+    const extra = addonOffer(addon, person);
+    sum.minutes += extra.minutes; sum.cents += extra.cents ?? 0;
+    if (extra.cents === null) sum.priced = 0;
+  }
+  return sum;
+}
+export function addonOffer(addon, person) {
+  const own = app.catalog.employeeAddons.find(x => x.employee === person && x.addon === addon.id);
+  return { minutes: own?.minutes ?? addon.minutes, cents: own?.cents ?? addon.cents };
+}
+// Mitme inimese pakkumiste kokkuvõte: „al 25 €“ või „1 h – 1 h 30 min“.
+export function priceOf(offers) {
+  const known = offers.filter(x => x.priced !== 0).map(x => x.cents);
+  if (!known.length) return 'Hind täpsustamisel';
+  const low = Math.min(...known);
+  return known.length < offers.length || low < Math.max(...known) ? `al ${money(low)}` : money(low);
+}
+export function durationOf(offers) {
+  const all = offers.map(x => x.minutes), low = Math.min(...all), high = Math.max(...all);
+  return low === high ? duration(low) : `${duration(low)} – ${duration(high)}`;
+}
+export const wordmark = '<b class="wordmark">AJORA<i>.</i></b>';
+export const byCategory = services => [...Map.groupBy(services, service => service.category || 'Muud teenused')];
 export const toCents = value => Math.round(Number(value) * 100);
 export const time = minute => [Math.floor(minute / 60), minute % 60].map(value => String(value).padStart(2, '0')).join(':');
 export const toMinutes = value => { const [hour, minute] = value.split(':').map(Number); return hour * 60 + minute; };
@@ -54,15 +85,22 @@ export async function refresh(text) {
 }
 
 let toastTimer;
-export function toast(text, error = false) {
+export function toast(text, error = false, action = null) {
   const box = document.querySelector('#toast');
   box.textContent = text;
+  if (action) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = action.name;
+    button.addEventListener('click', async () => { box.hidePopover(); try { await action.run(); } catch (problem) { toast(problem.message, true); } });
+    box.append(button);
+  }
   box.className = error ? 'toast error' : 'toast';
   // Popover-kiht hoiab teate nähtaval ka avatud akna kohal.
   if (box.matches(':popover-open')) box.hidePopover();
   if (text) box.showPopover();
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => box.matches(':popover-open') && box.hidePopover(), error ? 8000 : 4500);
+  toastTimer = setTimeout(() => box.matches(':popover-open') && box.hidePopover(), error || action ? 8000 : 4500);
 }
 
 // Vormiväljad
@@ -74,6 +112,13 @@ export const check = (name, label, checked = false, hint = '') => `<label class=
 export const area = (name, label, value = '', { rows = 3, max = 500, hint = '' } = {}) =>
   `<label class="field"><span>${label} <small>soovi korral</small></span><textarea name="${name}" rows="${rows}" maxlength="${max}">${esc(value)}</textarea>${hint ? `<small>${hint}</small>` : ''}</label>`;
 export const euros = (name, label, cents, options = {}) => field(name, label, cents == null ? '' : (cents / 100).toFixed(2), { type: 'number', ...options, attrs: `min="${options.min ?? 0}" step="0.01" inputmode="decimal" ${options.attrs ?? ''}` });
+// Kestuse valik tundides ja minutites. blank on üldine väärtus, mis kehtib, kui inimene enda oma ei vali.
+export function durationOptions(value, { min = 5, max = 720, blank = null } = {}) {
+  const steps = new Set(min === 0 ? [0] : []);
+  for (let minutes = 5; minutes <= max; minutes += minutes < 180 ? 5 : 15) if (minutes >= min) steps.add(minutes);
+  if (value != null) steps.add(value);
+  return (blank === null ? '' : `<option value="">${duration(blank)}</option>`) + options([...steps].sort((a, b) => a - b).map(minutes => [minutes, duration(minutes)]), value ?? '');
+}
 export const number = (name, label, value, { min = 0, max = 1000000, ...rest } = {}) => field(name, label, value ?? '', { type: 'number', ...rest, attrs: `min="${min}" max="${max}" step="1" inputmode="numeric"` });
 let dateSequence = 0;
 export function dateField(name, label, { value = '', min = '', max = '', required = true } = {}) {
@@ -149,7 +194,43 @@ export function table(headers, rows, empty) {
 }
 export const pageHead = (title, actions = '') => `<div class="page-head"><h1 tabindex="-1">${title}</h1>${actions ? `<div class="page-actions">${actions}</div>` : ''}</div>`;
 export const tone = id => `tone-${(id - 1) % 6}`;
+// Inimese foto või selle puudumisel nimetähed tema lakitoonis.
+export const avatar = (person, size = '') => person.photo
+  ? `<img class="avatar ${size}" src="/photo?employee=${person.id}&v=${person.photo}" alt="" title="${esc(person.name)}">`
+  : `<span class="avatar ${size} ${tone(person.id)}" title="${esc(person.name)}">${esc(initials(person.name))}</span>`;
 export const initials = name => String(name ?? '?').split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0].toUpperCase()).join('');
+// Teenuste valik rühmade kaupa koos nupuga „Vali kõik“.
+export const serviceChecks = (services, isChecked) => byCategory(services).map(([category, items]) => {
+  const chosen = items.filter(isChecked).length;
+  return `<details class="group-checks"${services.length < 9 ? ' open' : ''}><summary>${esc(category)} <small data-chosen>${chosen}/${items.length}</small></summary><button type="button" class="quiet" data-all>Vali kõik</button>${items.map(s => check(`service-${s.id}`, esc(s.name), isChecked(s))).join('')}</details>`;
+}).join('');
+export function bindGroupChecks(root) {
+  for (const group of root.querySelectorAll('.group-checks')) {
+    const boxes = [...group.querySelectorAll('input')], all = group.querySelector('[data-all]');
+    const show = () => { const on = boxes.filter(b => b.checked).length; group.querySelector('[data-chosen]').textContent = `${on}/${boxes.length}`; all.textContent = on === boxes.length ? 'Eemalda kõik' : 'Vali kõik'; };
+    all.addEventListener('click', () => { const on = !boxes.every(b => b.checked); for (const b of boxes) b.checked = on; show(); });
+    group.addEventListener('change', show);
+    show();
+  }
+}
+// Vähendab pildi enne saatmist. Uuesti salvestamine eemaldab ka asukoha ja muu peidetud info.
+export async function shrinkImage(file, { size = 320, square = false } = {}) {
+  let image;
+  try { image = await createImageBitmap(file); } catch { throw new Error('Seda pilti ei saa avada. Vali JPG, PNG või WebP fail.'); }
+  const canvas = document.createElement('canvas'), draw = canvas.getContext('2d');
+  if (square) {
+    // Portreest jääb alles ruut, mille keskpunkt on veidi ülalpool, kus on tavaliselt nägu.
+    const side = Math.min(image.width, image.height);
+    canvas.width = canvas.height = size;
+    draw.drawImage(image, (image.width - side) / 2, (image.height - side) * 0.3, side, side, 0, 0, size, size);
+    return canvas.toDataURL('image/jpeg', 0.88).split(',')[1];
+  }
+  const scale = Math.min(1, size / Math.max(image.width, image.height));
+  canvas.width = Math.max(1, Math.round(image.width * scale)); canvas.height = Math.max(1, Math.round(image.height * scale));
+  draw.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const png = canvas.toDataURL('image/png').split(',')[1];
+  return png.length < 250000 ? png : canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
+}
 export function download(name, content, type) {
   const link = document.createElement('a');
   link.href = URL.createObjectURL(new Blob([content], { type }));

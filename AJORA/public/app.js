@@ -1,5 +1,5 @@
 // Rakenduse raam: menüü ja lehtede valik.
-import { app, esc, icon, openSheet, reloadCatalog, toast, closeSheets } from './core.js';
+import { app, esc, icon, openSheet, reloadCatalog, toast, closeSheets, wordmark } from './core.js';
 import { bookingPage, guestPage, myBookingsPage } from './booking.js';
 import { calendarPage, todayPage } from './calendar.js';
 import { personPage, settingsPage } from './settings.js';
@@ -18,18 +18,19 @@ const pages = {
 const menus = {
   guest: [['book', 'Broneeri', 'calendar'], ['account', 'Logi sisse', 'account']],
   client: [['book', 'Broneeri', 'plus'], ['bookings', 'Minu ajad', 'calendar'], ['profile', 'Minu andmed', 'account']],
-  staff: [['today', 'Täna', 'today'], ['calendar', 'Kalender', 'calendar'], ['person', 'Minu graafik', 'settings'], ['profile', 'Konto', 'account']],
-  owner: [['today', 'Täna', 'today'], ['calendar', 'Kalender', 'calendar'], ['clients', 'Kliendid', 'clients'], ['stock', 'Ladu', 'stock'], ['reports', 'Aruanded', 'reports'], ['settings', 'Seaded', 'settings'], ['profile', 'Konto', 'account']]
+  staff: [['today', 'Täna', 'today'], ['calendar', 'Kalender', 'calendar'], ['person', 'Minu profiil', 'clients'], ['profile', 'Konto', 'account']],
+  owner: [['today', 'Täna', 'today'], ['calendar', 'Kalender', 'calendar'], ['clients', 'Kliendid', 'clients'], ['stock', 'Ladu', 'stock'], ['reports', 'Aruanded', 'reports'], ['settings', 'Seaded', 'settings'], ['person', 'Minu profiil', 'clients'], ['profile', 'Konto', 'account']]
 };
 const oldLinks = { bookings: 'calendar', manage: 'settings', calendarSettings: 'person' };
 
-function menu(role, page) {
+function menu(role, page, detail) {
   const { business, lowStock } = app.catalog;
-  const active = page === 'person' && role === 'owner' ? 'settings' : page;
+  const active = page === 'person' && role === 'owner' && detail ? 'settings' : page;
   const link = ([id, name, symbol]) => `<a href="#${id}"${id === active ? ' aria-current="page"' : ''}>${icon(symbol)}<span>${name}</span>${id === 'stock' && lowStock ? `<b class="count" aria-label="${lowStock} toodet otsas">${lowStock}</b>` : ''}</a>`;
   const team = role === 'owner' || role === 'staff';
   document.body.classList.toggle('team', team);
-  document.querySelector('#brand').innerHTML = team ? `<span>${esc(business.name)}</span>` : 'AJORA';
+  document.querySelector('#brand').innerHTML = wordmark + (team ? `<span>${esc(business.name)}</span>` : '');
+  document.querySelector('#brand').setAttribute('aria-label', team ? `AJORA, ${business.name}` : 'AJORA');
   document.querySelector('#brand').href = `/?company=${encodeURIComponent(app.slug)}`;
   const items = menus[role];
   document.querySelector('#nav').innerHTML = items.map(link).join('') + (team ? `<button type="button" class="quiet" data-logout>Logi välja</button>` : '');
@@ -59,7 +60,7 @@ app.render = async () => {
   let [page, ...rest] = hash.split('/');
   if (!Object.hasOwn(pages[role], page)) page = Object.hasOwn(pages[role], oldLinks[page]) ? oldLinks[page] : !business ? 'account' : role === 'owner' || role === 'staff' ? 'today' : role === 'guest' && page && page !== 'book' && !guest ? 'account' : 'book';
   if (!business) page = 'account';
-  menu(role, guest || reset ? '' : page);
+  menu(role, guest || reset ? '' : page, rest[0]);
   document.title = business ? `${business.name} – AJORA` : 'AJORA';
   const place = guest ? 'guest' : page + rest.join('/');
   const moved = place !== lastPage;

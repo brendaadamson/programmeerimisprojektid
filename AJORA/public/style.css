@@ -82,7 +82,7 @@ footer a { color:inherit; }
 .rows > li { display:flex; align-items:center; justify-content:space-between; gap:.75rem; border-top:1px solid var(--line); }
 .rows > li:first-child { border-top:0; }
 .rows > li > span:first-child { padding:.7rem 0; } .rows small { display:block; color:var(--muted); }
-.row-button { flex:1; width:100%; min-width:0; justify-content:flex-start; gap:.9rem; padding:.75rem .5rem; border:0; border-radius:9px; background:none; color:var(--ink); text-align:left; text-decoration:none; font-weight:400; }
+.row-button { display:flex; align-items:center; flex:1; width:100%; min-width:0; justify-content:flex-start; gap:.9rem; padding:.75rem .5rem; border:0; border-radius:9px; background:none; color:var(--ink); text-align:left; text-decoration:none; font-weight:400; }
 .row-button:hover { background:var(--soft); color:var(--ink); }
 .row-button > span:not(.avatar,.badge,.avatars,.stock-count) { flex:1; min-width:0; overflow-wrap:anywhere; }
 .row-button strong { font-weight:600; } .row-button > .icon:last-child { color:var(--muted); }
@@ -194,3 +194,39 @@ dialog { color:inherit; border:0; padding:0; } dialog::backdrop { background:#2a
   .sheet[open] { animation:sheet .2s ease-out; } @keyframes sheet { from { translate:2rem 0; opacity:0; } }
   @media (max-width:760px) { .sheet[open] { animation-name:rise; } @keyframes rise { from { translate:0 3rem; opacity:0; } } }
 }
+
+/* AJORA märk */
+.wordmark { font:700 1.6rem/1.2 Georgia,"Times New Roman",serif; letter-spacing:.18em; color:var(--ink); } .wordmark i { color:#966c31; font-style:normal; }
+#brand { display:grid; gap:.1rem; letter-spacing:0; } #brand span { font-size:.95rem; font-weight:550; color:var(--muted); }
+@media (max-width:959px) { .team #top #brand { display:flex; width:100%; align-items:baseline; justify-content:space-between; gap:1rem; } }
+
+/* Teenuste rühmad */
+.service-group { border-top:1px solid var(--line); } .service-group:last-of-type { border-bottom:1px solid var(--line); } .service-group > summary { display:flex; align-items:center; gap:.8rem; min-height:60px; color:var(--ink); font-size:1.12rem; list-style:none; } .service-group > summary::-webkit-details-marker { display:none; } .service-group > summary::after { content:""; width:.55rem; height:.55rem; margin-right:.4rem; border:solid var(--brand); border-width:0 2px 2px 0; rotate:45deg; } .service-group[open] > summary::after { rotate:225deg; } .service-group > summary span { flex:1; } .service-group > summary small { color:var(--muted); } .service-group > summary:hover span { color:var(--brand); } .service-group > .service-list,.service-group > .rows { padding-bottom:1.2rem; }
+.service-row .unpriced { color:var(--muted); font-size:.92rem; font-weight:500; white-space:normal; text-align:right; max-width:7rem; } #found:not(:empty) { margin-bottom:1rem; }
+.addons { margin-bottom:1.4rem; padding:.9rem 1.2rem; border-radius:12px; background:var(--tint); } .service-tools { margin-top:2rem; } .service-tools .panel > .secondary { margin-top:1rem; }
+.group-checks { border-top:1px solid var(--line); } .group-checks summary small { color:var(--muted); font-weight:500; } .inline-checks { display:flex; flex-wrap:wrap; gap:0 1.4rem; }
+.price-row { display:grid; grid-template-columns:minmax(0,1fr) 8.6rem 7.2rem; align-items:center; gap:.7rem; padding:.45rem 0; border-top:1px solid var(--line); } .price-row label { display:flex; align-items:center; gap:.35rem; } .price-row input { padding-inline:.5rem; text-align:right; } .price-list section h3 { margin:.6rem 0; } .price-list > .form-actions { position:sticky; bottom:0; padding:.8rem 0; background:#fff; border-top:1px solid var(--line); }
+.online { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:1rem 2rem; } .online > div:first-child { flex:1 1 20rem; } .online p { margin-top:.4rem; color:var(--muted); }
+
+/* Lohistamine ja ajad väljaspool avalikku tööaega */
+.block[data-draggable] { cursor:grab; touch-action:pan-x pan-y; -webkit-touch-callout:none; user-select:none; -webkit-user-select:none; } .is-dragging,.is-dragging * { cursor:grabbing !important; user-select:none; -webkit-user-select:none; } .block.dragging { opacity:.35; }
+.drop-place { position:absolute; z-index:3; inset-inline:2px; display:grid; place-items:center; border:2px dashed var(--brand); border-radius:7px; background:color-mix(in srgb,var(--tint) 85%,transparent); color:var(--brand-deep); font-size:.87rem; pointer-events:none; } .drop-place.refused { border-color:var(--bad); background:#fbe4e4d9; color:var(--bad); }
+.closed { position:absolute; inset-inline:0; background:#2a21270d; pointer-events:none; } .calendar-help { margin-top:.7rem; font-size:.9rem; }
+.timeline-scroll:focus-visible { outline-width:2px; outline-offset:-2px; } .outside-times .time { border-style:dashed; } .outside-times p { margin-bottom:.6rem; }
+.toast button { margin-left:1rem; min-height:36px; padding:.2rem .8rem; border-color:#ffffff80; background:transparent; color:#fff; } .toast button:hover { background:#ffffff26; border-color:#fff; }
+.room-name { padding-bottom:.35rem; margin-top:-.5rem; } .panel form > .inline-checks + p { margin:.4rem 0 .8rem; }
+
+/* Fotod */
+img.avatar { object-fit:cover; } .avatar.large { width:6rem; height:6rem; font-size:1.8rem; } .photo-row { display:flex; align-items:center; gap:1.3rem; margin-bottom:1.6rem; } .photo-row p { margin-top:.3rem; }
+.person img.avatar,.person .avatar { width:3.4rem; height:3.4rem; } .with-photo { display:flex; align-items:center; gap:.7rem; } .photo-ring { flex:none; display:grid; border-radius:50%; padding:2px; background:var(--lak-ink); } .photo-ring .avatar.small { width:1.8rem; height:1.8rem; }
+.person .person-price { margin-top:.15rem; color:var(--brand-deep); font-weight:600; }
+.price-row input::placeholder { color:#857880; }
+
+/* Teenindaja profiil */
+.offer { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:.4rem 1.2rem; min-height:58px; padding:.45rem 0; border-top:1px solid var(--line); } .offer-fields { display:flex; gap:.9rem; } .offer-fields label { display:grid; gap:.15rem; } .offer-fields label > span:first-child { color:var(--muted); font-size:.84rem; } .offer .unit { display:flex; align-items:center; gap:.3rem; } .offer .unit input { width:5.4rem; padding-inline:.6rem; text-align:right; } .offer .unit input::placeholder { color:#857880; } .offer .unit small { width:1.6rem; }
+.offer:not(.addon-offer):not(:has(.check input:checked)) .offer-fields { display:none; } #offers { margin-top:1rem; } #offers > .form-actions { position:sticky; bottom:0; z-index:2; padding:.9rem 0; background:#fff; } #offers .service-group { padding-bottom:0; } .who-list { margin-top:1rem; } .not-me { padding-left:0; }
+@media (max-width:760px) { .offer { grid-template-columns:minmax(0,1fr); } .offer-fields { gap:.5rem; padding-bottom:.4rem; } .offer-fields label { flex:1; min-width:0; } .offer .unit input { width:100%; } .offer .unit small { width:auto; } #offers > .form-actions { bottom:calc(4rem + env(safe-area-inset-bottom)); } }
+
+/* Kestus tundides ja minutites; valimata (üldine) väärtus on hall */
+.offer-fields select { width:8.6rem; padding-inline:.6rem; } .price-row select { padding-inline:.5rem; } :is(.offer-fields,.price-row) select:has(option[value=""]:checked) { color:#857880; }
+@media (max-width:760px) { .offer-fields select { width:100%; padding-inline:.4rem; } .offer-fields label:last-child { flex:.8; } .price-row { grid-template-columns:minmax(0,1fr) minmax(0,1fr); } .price-row > span { grid-column:1/-1; } }

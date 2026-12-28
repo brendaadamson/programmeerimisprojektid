@@ -113,7 +113,7 @@ test('migrates existing bookings and exercises the guest and account booking API
     });
     return { status: response.status, data: await response.json(), cookie: response.headers.get('set-cookie')?.split(';')[0] };
   };
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 11);
   assert.equal(db.prepare('SELECT cents FROM bookings WHERE id=1').get().cents, 1500);
   assert.equal(db.prepare("SELECT dueAt FROM booking_emails WHERE id='legacy'").get().dueAt, Date.parse('2027-03-27T08:00:00Z'));
   const staffSession = `ajora=${staffToken}`;

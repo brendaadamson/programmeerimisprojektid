@@ -88,3 +88,64 @@
 ### Järgmised tegevused
 
 - Proovida uut versiooni päris tööpäeva näitel ja panna muudatussoovid kirja.
+
+## 28.12.2026 – AJORA versioon 2.1
+
+### Tehtud tegevused
+
+- Tõin tagasi AJORA algse märgi.
+- Aega saab päeva- ja nädalakalendris lohistada ning lohistamist tagasi võtta.
+- Meeskond saab aja tõsta igale päevale, ka vabale päevale ja minevikku.
+- Meeskond saab aegu lisada ka väljaspool avalikku tööaega. Iga inimene saab valida, kas kliendid tema juurde ise broneerida saavad.
+- Lisandus minu ettevõtte teenuste nimekiri (46 teenust 7 rühmas), lisavalikud ja hinnakirja muutmine ühes aknas.
+- Demo käivitamisel asendatakse vanad näidisteenused automaatselt uue nimekirjaga.
+- Klient valib teenuse rühmade kaupa või otsinguga.
+- Andmebaasi uuendab migratsioon `007-services-and-calendar.sql`. Kõik automaattestid läbisid.
+
+### AI kasutamine
+
+- Teenuste nimekirja ja soovitud muudatused andsin mina. Koodi ja testid kirjutas Claude.
+
+### Järgmised tegevused
+
+- Määrata teenuste hinnad ja kontrollida kestused üle.
+
+## 28.12.2026 – töötajate ruumid, versioon 2.2
+
+### Tehtud tegevused
+
+- Töötaja saab ise märkida, millises ruumis ta töötab, ja broneering saab ruumi automaatselt.
+- Kui ruumis on sel päeval juba üks töötaja, ei saa teine sinna samale päevale aega panna. Ruumi saab soovi korral jagada ka kellaaegade kaupa.
+- Andmebaasi uuendab migratsioon `008-employee-rooms.sql`. Kõik automaattestid läbisid.
+
+### AI kasutamine
+
+- Vajaduse ja tööreegli andsin mina, koodi ja testid kirjutas Claude.
+
+## 28.12.2026 – fotod, hinnakirjad ja teenuste haldus, versioon 2.3
+
+### Tehtud tegevused
+
+- Omanik ja töötaja ise saavad lisada, vahetada ja eemaldada teenindaja foto.
+- Klient näeb fotot spetsialisti valides ja broneeringu kokkuvõttes, meeskond kalendris ja meeskonna lehel.
+- Igal teenindajal võib samal teenusel olla oma hind ja kestus. Klient näeb neid enne valimist.
+- Teenuseid ja lisavalikuid saab lisada, muuta, peita ja kustutada.
+- Andmebaasi uuendavad migratsioonid `009-employee-photos.sql` ja `010-employee-prices.sql`. Kõik automaattestid läbisid.
+
+### AI kasutamine
+
+- Soovid andsin mina, koodi ja testid kirjutas Claude.
+
+## 28.12.2026 – teenindaja profiil, versioon 2.4
+
+### Tehtud tegevused
+
+- Igal teenindajal on profiil, kus ta valib oma teenused ning määrab aja kliendile, oma tegeliku tööaja ja hinna.
+- Kalendris läheb kinni teenindaja tööaeg, klient näeb talle mõeldud aega.
+- Kestused valitakse tundides ja minutites, näiteks 1 h 30 min.
+- Teenindaja saab ise määrata oma tavalise tööaja ja pausid. Omanik saab siduda oma konto endaga meeskonnas.
+- Andmebaasi uuendab migratsioon `011-service-profile.sql`. Kõik automaattestid läbisid.
+
+### AI kasutamine
+
+- Soovi andsin mina, koodi ja testid kirjutas Claude.

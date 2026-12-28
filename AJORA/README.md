@@ -70,24 +70,53 @@ Kuvatud vabad ajad põhinevad spetsialisti nädalagraafikul, teenuse kestusel, k
 
 ## Spetsialisti kalendriseaded
 
-Töötaja leiab need lehelt **Minu graafik**, omanik valib inimese lehel **Seaded → Meeskond**. Määra minimaalne etteteatamisaeg tundides ja mitu kalendripäeva ette saab broneerida (viimane päev kaasa arvatud). Tühjaks jäetud horisont tähendab, et kuupäevapiirangut pole. Kui soovid, et klient saaks broneerida alles alates homsest, võta maha linnuke **Samaks päevaks saab broneerida**. Nulltunnine etteteatamisaeg seda linnukest ei asenda.
+Töötaja leiab need lehelt **Minu profiil**, omanik valib inimese lehel **Seaded → Meeskond**. Määra minimaalne etteteatamisaeg tundides ja mitu kalendripäeva ette saab broneerida (viimane päev kaasa arvatud). Tühjaks jäetud horisont tähendab, et kuupäevapiirangut pole. Kui soovid, et klient saaks broneerida alles alates homsest, võta maha linnuke **Samaks päevaks saab broneerida**. Nulltunnine etteteatamisaeg seda linnukest ei asenda.
 
 **Lisa aegu tänaseks** lisab ainult Tallinna aja järgi praeguseks kuupäevaks ajavahemiku, mis on veebis kohe broneeritav ka tavagraafikust ja etteteatamisaja reeglist väljaspool. Teenus peab täies pikkuses vahemikku mahtuma ning juba kinnitatud aegu ei saa üle broneerida. Erandi sulgemine ei tühista olemasolevaid broneeringuid. Kliendibroneeringud kinnitatakse automaatselt. Töötaja ja omanik saavad kalendrist ise lisada või muuta broneeringut ka väljaspool veebibroneerimise etteteatamisaega ja horisonti. Uuendus ei muuda senist saadavust enne reeglite seadistamist.
 
+## Kes saab aegu panna ja lohistamine
+
+- **Avalik töönädal** näitab, millal kliendid ise broneerida saavad. Meeskond saab aja lisada iga päev ja ka väljaspool tööaega, pausi ja puhkuse ajal. Topeltbroneeringut ega hõivatud ruumi ei lubata.
+- Iga inimese lehel (töötajal **Minu profiil**) saab valida **Kliendid ja meie** või **Ainult meie**. Teisel juhul kliendid selle inimese vabu aegu ei näe.
+- Päeva- ja nädalakalendris saab aja lohistada uude kohta. Aega saab tõsta igale päevale, ka vabale päevale ja minevikku. Telefonis hoia aega enne hetk all. Omanik saab päevavaates tõsta aja ka teisele inimesele, kes sama teenust teeb. Teates on nupp **Võta tagasi**.
+
+## Teenindaja profiil
+
+Lehel **Minu profiil** (omanik näeb kõigi profiile lehel **Seaded → Meeskond**) valib teenindaja oma teenused ja määrab:
+
+- **Aeg kliendile** – kestus, mida klient näeb ja mis on kinnituskirjas;
+- **Minu tööaeg** – aeg, mis läheb kalendris kinni, näiteks koos ettevalmistuse ja koristamisega;
+- **Hind** – inimese oma hind. Kestused valitakse tundides ja minutites. Hall väärtus on üldine.
+
+Samal lehel on tavaline tööaeg, pausid, ruum, puhkus ja foto. Omanik, kes ise ka teenuseid teeb, valib esimesel korral, kes ta meeskonnas on.
+
+## Teenindaja foto
+
+Foto lisab omanik inimese lehel või töötaja ise lehel **Minu profiil**. Pilt lõigatakse ruuduks ja vähendatakse, asukoht ja muu peidetud info eemaldatakse. Foto on broneerimislehel avalik, seega lisa see ainult inimese nõusolekul.
+
+## Teenused, lisavalikud ja hinnad
+
+- **Seaded → Teenused → Lisa valmis nimekiri** lisab ilusalongi teenused failist `service-list.js`. Kestused on esialgsed hinnangud ja hinnad määrab omanik.
+- Teenusel klõpsates saab seda muuta, peita või kustutada. Kustutatud teenuse varasemad broneeringud jäävad aruannetesse alles.
+- **Hinnad ja kestused** muudab kogu hinnakirja korraga. Igal teenindajal võib olla oma hinnakiri: vali akna ülaosas inimene või ava tema profiil. Klient näeb nimekirjas „al“ hinda ja spetsialisti juures täpset hinda. Hinnata teenuse juures näeb klient teksti „Hind täpsustamisel“ ja lõpliku hinna saab määrata broneeringu aknas.
+- **Lisavalik** (näiteks prantsuse maniküür) pikendab aega ja muudab hinda.
+
 ## Puhkused, pausid ja riigipühad
 
-Lehel **Minu graafik** saab töötaja märkida enda puhkuse ja lõunapausi. Omanik saab teha seda kõigi eest, sulgeda kogu ettevõtte valitud päevadeks ning otsustada, kas ettevõte on riigipühadel suletud. Uuel ettevõttel on riigipühade sulgemine sees. Varem loodud ettevõttel tuleb see ise sisse lülitada, sest uuendus ei muuda senist saadavust.
+Lehel **Minu profiil** saab töötaja märkida enda puhkuse ja lõunapausi. Omanik saab teha seda kõigi eest, sulgeda kogu ettevõtte valitud päevadeks ning otsustada, kas ettevõte on riigipühadel suletud. Uuel ettevõttel on riigipühade sulgemine sees. Varem loodud ettevõttel tuleb see ise sisse lülitada, sest uuendus ei muuda senist saadavust.
 
-- Puhkus ja suletud päev peatavad kõik uued broneeringud, ka **Lisa aegu tänaseks** erandi.
+- Puhkus ja suletud päev peatavad kõik klientide uued broneeringud, ka **Lisa aegu tänaseks** erandi.
 - Riigipüha ja lõunapaus kehtivad tavagraafikule. **Lisa aegu tänaseks** on teadlik erand ja jääb kehtima.
-- Piirangud kehtivad ka siis, kui broneeringu lisab töötaja või omanik.
+- Piirangud kehtivad klientidele. Meeskond saab aja ikkagi lisada.
 - Olemasolevaid broneeringuid ei tühistata. Rakendus ütleb, mitu kinnitatud aega jääb puhkuse sisse, ja need tuleb kalendris ise lahendada.
 
 Kui omanik eemaldab spetsialistil linnukese **Aktiivne**, logitakse töötaja kohe välja ja ta ei saa enam sisse logida. Taasaktiveerimisel ligipääs taastub.
 
 ## Ruumid, maksed ja ladu
 
-- **Ruumid:** lisa ruumid lehel **Seaded → Ruumid** ja märgi teenuse juures, millised neist sobivad. AJORA valib broneeringule ise vaba ruumi. Teenust, millel ruume pole valitud, ruumid ei piira.
+- **Ruumid:** lisa ruumid lehel **Seaded → Ruumid** ja vali, kes seal töötab. Töötaja saab oma ruumi valida ka lehel **Minu profiil**. Broneering saab ruumi automaatselt.
+- **Üks töötaja päevas:** kui see on ruumil sees, ei saa teine töötaja samale päevale samasse ruumi aega panna. Kui see on väljas, jagatakse ruumi kellaaegade kaupa.
+- Teenuse juures saab valida, millised ruumid sellele sobivad, näiteks pediküüritool.
 - **Maksed:** kalendris saab broneeringule lisada ettemaksu või kogu summa ja makseviisi. Tulu läheb aruandesse makse registreerimise päeval. Enne makstud broneeringu tühistamist lahenda tagasimakse ja märgi broneering tasumata.
 - **Külastus:** nupp **Käis kohal** vähendab ladu teenusele määratud materjalikulu võrra. Oleku tagasivõtmine taastab koguse. Kui laos on arvestuslikult liiga vähe, läheb seis miinusesse ja rakendus palub selle üle kontrollida.
 - **Madal laoseis:** omanik näeb menüüs toodete arvu, mille kogus on alla miinimumi. Seadistatud e-posti korral saadetakse ka üks kiri.
@@ -133,6 +162,8 @@ Olemasolev kohalik `ajora.sqlite` võib sisaldada varasema demo näidisomaniku k
 | `server.js` | HTTP-server, kontoõigused, ärireeglid ja andmebaasipäringud |
 | `schema.sql` ja `migrations/` | SQLite'i baasskeem ja versioonitud uuendused |
 | `booking-time.js` | Tallinna aja teisendus ja kliendi 24 tunni reegel |
+| `service-list.js` | Ilusalongi teenuste valmis nimekiri |
+| `public/drag.js` | Aja lohistamine kalendris |
 | `holidays.js` | Eesti riigipühade arvutamine |
 | `runtime-config.js` | Keskkonnarežiimid, andmebaasitee ja e-kirjade lubamine |
 | `tools/` | Varundamine ja omaniku parooli taastamine |
