@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
 import { bookingStartAt, canChangeAsClient, DAY_MS, localNow, today } from './booking-time.js';
 import { dateLabel } from './public/date-format.js';
@@ -9,7 +9,8 @@ import { holidayName } from './holidays.js';
 
 const config = runtimeConfig();
 const db = new DatabaseSync(config.dbPath);
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
+const THEMES = ['kirss', 'kohv', 'salvei', 'meri', 'lavendel', 'grafiit'];
 const demoOwnerEmail = 'demo@ajora.test';
 db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON');
 const run = (sql, ...args) => db.prepare(sql).run(...args);
@@ -48,6 +49,7 @@ transaction(() => {
   if (version < 3) db.exec(readFileSync(new URL('./migrations/003-booking-notifications.sql', import.meta.url), 'utf8'));
   if (version < 4) db.exec(readFileSync(new URL('./migrations/004-time-off.sql', import.meta.url), 'utf8'));
   if (version < 5) db.exec(readFileSync(new URL('./migrations/005-business-tools.sql', import.meta.url), 'utf8'));
+  if (version < 6) db.exec(readFileSync(new URL('./migrations/006-experience.sql', import.meta.url), 'utf8'));
 });
 function requireValue(condition, message, status = 400) {
   if (!condition) throw Object.assign(new Error(message), { status });
@@ -148,10 +150,10 @@ function roomFinder(business, service, day, excludedBooking = 0) {
   const taken = all("SELECT room,start,end FROM bookings WHERE business=? AND day=? AND status='confirmed' AND room IS NOT NULL AND id<>?", business, day, excludedBooking);
   return (start, end) => rooms.find(room => room.active && !taken.some(item => item.room === room.id && item.start < end && item.end > start))?.id;
 }
-function insertBooking(business, service, employee, client, day, start) {
+function insertBooking(business, service, employee, client, day, start, note = '') {
   const end = start + service.minutes;
-  return run('INSERT INTO bookings(business,employee,service,client,day,start,end,cents,room) VALUES (?,?,?,?,?,?,?,?,?)',
-    business, employee, service.id, client, day, start, end, service.cents, roomFinder(business, service.id, day)(start, end) ?? null).lastInsertRowid;
+  return run('INSERT INTO bookings(business,employee,service,client,day,start,end,cents,room,note) VALUES (?,?,?,?,?,?,?,?,?,?)',
+    business, employee, service.id, client, day, start, end, service.cents, roomFinder(business, service.id, day)(start, end) ?? null, optionalText(note, 500)).lastInsertRowid;
 }
 function slots(business, serviceId, employeeId, day, excludedBooking = 0, managed = false) {
   date(day);
@@ -194,9 +196,23 @@ function slots(business, serviceId, employeeId, day, excludedBooking = 0, manage
   }
   return [...result].sort((a, b) => a - b);
 }
+// Vabad ajad mitme päeva kohta korraga: [{ day, times: [{ start, employees }] }].
+function availability(business, service, employees, from, { excluded = 0, managed = false, days = 14 } = {}) {
+  date(from);
+  return Array.from({ length: days }, (_, index) => {
+    const day = new Date(Date.parse(from) + index * DAY_MS).toISOString().slice(0, 10);
+    const times = new Map();
+    for (const employee of employees) for (const start of slots(business, service, employee, day, excluded, managed)) {
+      if (!times.has(start)) times.set(start, []);
+      times.get(start).push(employee);
+    }
+    return { day, times: [...times].sort((a, b) => a[0] - b[0]).map(([start, ids]) => ({ start, employees: ids })) };
+  });
+}
+const startsAt = booking => { const at = bookingStartAt(booking.day, booking.start); return at === null ? null : new Date(at).toISOString(); };
 const bookingQuery = `SELECT b.*, e.name AS employeeName, s.name AS serviceName,
     CASE WHEN g.user IS NULL THEN u.email ELSE g.email END AS clientEmail,
-    p.firstName || ' ' || p.lastName AS clientName, r.name AS roomName,
+    p.firstName || ' ' || p.lastName AS clientName, p.phone AS clientPhone, r.name AS roomName,
     (SELECT COALESCE(SUM(cents),0) FROM payments WHERE booking=b.id) AS paidCents
   FROM bookings b JOIN employees e ON e.id=b.employee JOIN services s ON s.id=b.service JOIN users u ON u.id=b.client
   LEFT JOIN guest_clients g ON g.user=u.id LEFT JOIN client_profiles p ON p.user=u.id LEFT JOIN rooms r ON r.id=b.room`;
@@ -340,6 +356,20 @@ async function sendOutbox() {
     await postMail(job, () => finish(job.id));
   }
 }
+// Asendab spetsialisti kõik pausid: [{ weekday, start, end }].
+function saveBreaks(employee, days) {
+  requireValue(Array.isArray(days) && days.length <= 7, 'Kontrolli pause.');
+  run('DELETE FROM breaks WHERE employee=?', employee);
+  for (const pause of days) {
+    const start = integer(pause?.start, 0, 1439);
+    run('INSERT OR REPLACE INTO breaks(employee,weekday,start,end) VALUES (?,?,?,?)', employee, integer(pause.weekday, 0, 6), start, integer(pause.end, start + 1, 1440));
+  }
+}
+function saveLinks(table, ownColumn, own, column, ids, business) {
+  requireValue(Array.isArray(ids), 'Kontrolli valikuid.');
+  run(`DELETE FROM ${table} WHERE ${ownColumn}=?`, own);
+  for (const other of new Set(ids)) run(`INSERT INTO ${table}(${ownColumn},${column}) VALUES (?,?)`, own, owned(`${column}s`, business, other).id);
+}
 function addPayment(booking, cents, method) {
   requireValue(['cash', 'card', 'transfer', 'other'].includes(method), 'Vali makseviis.');
   run('INSERT INTO payments(booking,cents,method,day) VALUES (?,?,?,?)', booking.id, cents, method, today());
@@ -392,12 +422,12 @@ function bookingChanges(business, user, body, guestToken) {
   scheduleBookingEmails(booking.id, { updated: true, guestToken });
 }
 
-async function bodyOf(req) {
+async function bodyOf(req, limit = 24576) {
   const parts = [];
   let length = 0;
   for await (const part of req) {
     length += part.length;
-    requireValue(length <= 24576, 'Päring on liiga suur.', 413);
+    requireValue(length <= limit, 'Päring on liiga suur.', 413);
     parts.push(part);
   }
   let body;
@@ -429,7 +459,7 @@ async function api(req, res, url) {
   const post = req.method === 'POST';
   requireValue(post || req.method === 'GET', 'Meetod ei ole toetatud.', 405);
   if (post) requireValue(req.headers['content-type']?.split(';')[0] === 'application/json', 'Vajalik on JSON-päring.', 415);
-  const body = post ? await bodyOf(req) : {};
+  const body = post ? await bodyOf(req, route === '/api/branding' ? 300000 : undefined) : {};
   if (post && route === '/api/logout') {
     if (token) run('DELETE FROM sessions WHERE token=?', tokenHash(token));
     res.setHeader('Set-Cookie', cookie('', 0));
@@ -494,10 +524,12 @@ async function api(req, res, url) {
     return {
       business, today: today(), demo: config.demo && slug === 'stuudio-b',
       signup: config.openSignup, passwordEmail: Boolean(mailEnabled && publicUrl),
-      user: user && { role: user.role, email: user.email, employee: user.employee },
+      user: user && { role: user.role, email: user.email, employee: user.employee,
+        name: user.role === 'client' ? one('SELECT firstName FROM client_profiles WHERE user=?', user.id)?.firstName : one('SELECT name FROM employees WHERE id=?', user.employee)?.name },
+      logo: one('SELECT updated FROM business_logos WHERE business=?', business.id)?.updated ?? null,
       lowStock: user?.role === 'owner' ? one('SELECT COUNT(*) AS total FROM products WHERE business=? AND active=1 AND stock<minimum', business.id).total : 0,
       services: all('SELECT * FROM services WHERE business=? AND active=1 ORDER BY id', business.id),
-      employees: all(`SELECT id,name,minNoticeHours,allowSameDay,maxAdvanceDays FROM employees WHERE business=? AND active=1 ORDER BY id`, business.id),
+      employees: all(`SELECT id,name,title,minNoticeHours,allowSameDay,maxAdvanceDays FROM employees WHERE business=? AND active=1 ORDER BY id`, business.id),
       assignments: all('SELECT a.* FROM assignments a JOIN employees e ON e.id=a.employee WHERE e.business=?', business.id)
     };
   }
@@ -520,7 +552,7 @@ async function api(req, res, url) {
       const service = owned('services', id, body.service);
       requireValue(slots(id, service.id, body.employee, body.day).includes(body.start), 'See aeg pole vaba.', 409);
       const client = createGuest(id, body.contact, true);
-      const booking = insertBooking(id, service, body.employee, client, body.day, body.start);
+      const booking = insertBooking(id, service, body.employee, client, body.day, body.start, body.note);
       const token = newGuestLink(booking);
       scheduleBookingEmails(booking, { guestToken: token });
       return { link: guestPath(slug, token) };
@@ -535,12 +567,13 @@ async function api(req, res, url) {
       return booking;
     };
     const summary = ({ day, start, end, cents, status, paid, employeeName, serviceName }) => ({
-      day, start, end, cents, status, paid, employeeName, serviceName, canChange: canChangeAsClient({ day, start, status, paid })
+      startsAt: startsAt({ day, start }), day, start, end, cents, status, paid, employeeName, serviceName, canChange: canChangeAsClient({ day, start, status, paid })
     });
     if (action === 'view') return summary(findBooking());
-    if (action === 'slots') {
+    if (action === 'slots' || action === 'availability') {
       const b = findBooking();
       requireValue(canChangeAsClient(b), 'Seda broneeringut ei saa enam muuta.', 409);
+      if (action === 'availability') return availability(id, b.service, [b.employee], body.from, { excluded: b.id });
       return slots(id, b.service, b.employee, body.day, b.id);
     }
     requireValue(action === 'move' || action === 'cancel', 'Tundmatu toiming.');
@@ -550,7 +583,7 @@ async function api(req, res, url) {
       return summary(findBooking());
     });
   }
-  if (!post && route === '/api/slots') {
+  if (!post && (route === '/api/slots' || route === '/api/availability')) {
     const service = Number(url.searchParams.get('service'));
     const employee = Number(url.searchParams.get('employee'));
     const bookingId = Number(url.searchParams.get('booking'));
@@ -563,7 +596,11 @@ async function api(req, res, url) {
       requireValue(canMove && booking.service === service && booking.employee === employee, 'Juurdepääs puudub.', 403);
       if (user.role === 'client') requireValue(canChangeAsClient(booking), 'Seda broneeringut ei saa enam muuta.', 409);
     }
-    return slots(id, service, employee, url.searchParams.get('day'), bookingId || 0, managed);
+    if (route === '/api/slots') return slots(id, service, employee, url.searchParams.get('day'), bookingId || 0, managed);
+    owned('services', id, service);
+    // Ilma spetsialistita otsitakse aegu kõigi seast, kes seda teenust teevad.
+    const employees = employee ? [employee] : all('SELECT e.id FROM employees e JOIN assignments a ON a.employee=e.id WHERE e.business=? AND e.active=1 AND a.service=? ORDER BY e.id', id, service).map(row => row.id);
+    return availability(id, service, employees, url.searchParams.get('from'), { excluded: bookingId || 0, managed });
   }
   requireValue(user, 'Logi jätkamiseks sisse.', 401);
   if (post && route === '/api/password') {
@@ -581,8 +618,16 @@ async function api(req, res, url) {
     requireValue(user.role === 'client', 'Juurdepääs puudub.', 403);
     return { ettevote: business.name, epost: user.email,
       andmed: one('SELECT firstName,lastName,phone,birthDate FROM client_profiles WHERE user=?', user.id) ?? null,
-      broneeringud: all(bookingQuery + ' WHERE b.client=? ORDER BY b.day,b.start', user.id).map(({ day, start, end, serviceName, employeeName, cents, paidCents, status, visit }) =>
-        ({ day, start: clockTime(start), end: clockTime(end), serviceName, employeeName, cents, paidCents, status, visit })) };
+      broneeringud: all(bookingQuery + ' WHERE b.client=? ORDER BY b.day,b.start', user.id).map(({ day, start, end, serviceName, employeeName, cents, paidCents, status, visit, note }) =>
+        ({ day, start: clockTime(start), end: clockTime(end), serviceName, employeeName, cents, paidCents, status, visit, note })) };
+  }
+  if (!post && route === '/api/today') {
+    requireValue(user.role !== 'client', 'Juurdepääs puudub.', 403);
+    const staff = user.role === 'staff';
+    const paid = one(`SELECT COALESCE(SUM(p.cents),0) AS total FROM payments p JOIN bookings b ON b.id=p.booking
+      WHERE b.business=? AND p.day=? AND (? OR b.employee=?)`, id, today(), Number(!staff), user.employee).total;
+    const sales = staff ? 0 : one("SELECT COALESCE(SUM(m.cents),0) AS total FROM movements m JOIN products p ON p.id=m.product WHERE p.business=? AND m.type='sale' AND m.day=?", id, today()).total;
+    return { paid, sales };
   }
   if (route === '/api/calendar-settings') {
     requireValue(user.role !== 'client', 'Juurdepääs puudub.', 403);
@@ -592,6 +637,7 @@ async function api(req, res, url) {
       const currentDay = today();
       return { today: currentDay, employees: all(`SELECT * FROM employees WHERE business=?${staffFilter} ORDER BY name`, ...args)
         .map(employee => ({ ...employee, openings: all('SELECT id,start,end FROM same_day_openings WHERE employee=? AND day=? ORDER BY start', employee.id, currentDay),
+          hours: all('SELECT weekday,start,end FROM hours WHERE employee=?', employee.id),
           workdays: all('SELECT weekday FROM hours WHERE employee=? ORDER BY (weekday+6)%7', employee.id).map(row => row.weekday),
           breaks: all('SELECT weekday,start,end FROM breaks WHERE employee=? ORDER BY (weekday+6)%7', employee.id),
           timeOff: all('SELECT id,firstDay,lastDay FROM time_off WHERE employee=? AND lastDay>=? ORDER BY firstDay', employee.id, currentDay) })),
@@ -626,6 +672,10 @@ async function api(req, res, url) {
         return {};
       }
       const employee = owned('employees', id, body.employee);
+      if (body.action === 'breaks') {
+        saveBreaks(employee.id, body.days);
+        return {};
+      }
       if (body.action === 'break') {
         const start = integer(body.start, 0, 1439);
         const end = integer(body.end, start + 1, 1440);
@@ -696,7 +746,7 @@ async function api(req, res, url) {
     const condition = { owner: '', staff: ' AND b.employee=?', client: ' AND b.client=?' }[user.role];
     const args = { owner: [], staff: [user.employee], client: [user.id] }[user.role];
     const bookings = all(bookingQuery + ' WHERE b.business=?' + condition + ' ORDER BY b.day DESC,b.start', id, ...args);
-    if (user.role === 'client') for (const booking of bookings) booking.canChange = canChangeAsClient(booking);
+    if (user.role === 'client') for (const booking of bookings) Object.assign(booking, { canChange: canChangeAsClient(booking), startsAt: startsAt(booking) });
     return bookings;
   }
   if (post && route === '/api/bookings') {
@@ -721,7 +771,7 @@ async function api(req, res, url) {
       for (let index = 0; index < repeats; index++) {
         const day = new Date(firstDay.getTime() + index * 604800000).toISOString().slice(0, 10);
         requireValue(slots(id, service.id, body.employee, day, 0, managed).includes(body.start), `Aeg pole vaba (${dateLabel(day)}).`, 409);
-        const booking = insertBooking(id, service, body.employee, client, day, body.start);
+        const booking = insertBooking(id, service, body.employee, client, day, body.start, body.note);
         scheduleBookingEmails(booking);
       }
       return { count: repeats };
@@ -814,6 +864,7 @@ async function api(req, res, url) {
         const contactEmail = one('SELECT email FROM guest_clients WHERE user=?', client.id)?.email ?? client.email;
         run('INSERT INTO guest_clients VALUES (?,NULL) ON CONFLICT(user) DO UPDATE SET email=NULL', client.id);
         for (const table of ['regular_clients', 'sessions', 'password_resets']) run(`DELETE FROM ${table} WHERE user=?`, client.id);
+        run("UPDATE bookings SET note='' WHERE client=?", client.id);
         for (const table of ['booking_emails', 'guest_booking_links']) run(`DELETE FROM ${table} WHERE booking IN (SELECT id FROM bookings WHERE client=?)`, client.id);
         run('DELETE FROM outbox WHERE recipient=?', contactEmail);
         break;
@@ -850,19 +901,56 @@ async function api(req, res, url) {
           owned('services', id, service);
           run('UPDATE services SET name=?,minutes=?,cents=?,active=? WHERE id=?', ...values, service);
         } else service = run('INSERT INTO services(name,minutes,cents,active,business) VALUES (?,?,?,?,?)', ...values, id).lastInsertRowid;
-        if (body.rooms !== undefined) {
-          requireValue(Array.isArray(body.rooms), 'Vali ruumid.');
-          run('DELETE FROM service_rooms WHERE service=?', service);
-          for (const room of new Set(body.rooms)) run('INSERT INTO service_rooms VALUES (?,?)', service, owned('rooms', id, room).id);
+        if (body.description !== undefined) run('UPDATE services SET description=? WHERE id=?', optionalText(body.description, 500), service);
+        if (body.category !== undefined) run('UPDATE services SET category=? WHERE id=?', optionalText(body.category, 60), service);
+        if (body.rooms !== undefined) saveLinks('service_rooms', 'service', service, 'room', body.rooms, id);
+        if (body.employees !== undefined) saveLinks('assignments', 'service', service, 'employee', body.employees, id);
+        if (body.products !== undefined) {
+          requireValue(Array.isArray(body.products), 'Kontrolli materjale.');
+          run('DELETE FROM service_products WHERE service=?', service);
+          for (const { product, quantity } of body.products) run('INSERT OR REPLACE INTO service_products VALUES (?,?,?)', service, owned('products', id, product).id, integer(quantity, 1, 1000));
         }
-        break;
+        return { id: service };
       }
       case '/api/employee': {
         if (body.id) {
           owned('employees', id, body.id);
           run('UPDATE employees SET name=?,active=? WHERE id=?', label(body.name), body.active === false ? 0 : 1, body.id);
           if (body.active === false) run("DELETE FROM sessions WHERE user IN (SELECT id FROM users WHERE role='staff' AND employee=?)", body.id);
-        } else run('INSERT INTO employees(business,name) VALUES (?,?)', id, label(body.name));
+        }
+        const employee = body.id ?? run('INSERT INTO employees(business,name) VALUES (?,?)', id, label(body.name)).lastInsertRowid;
+        if (body.title !== undefined) run('UPDATE employees SET title=? WHERE id=?', optionalText(body.title, 100), employee);
+        if (body.services !== undefined) saveLinks('assignments', 'employee', employee, 'service', body.services, id);
+        return { id: employee };
+      }
+      case '/api/week-hours': {
+        // Kogu nädal korraga: [{ weekday, start, end, pause?: { start, end } }]. Puuduv päev on vaba päev.
+        const employee = owned('employees', id, body.employee);
+        requireValue(Array.isArray(body.days) && body.days.length <= 7, 'Kontrolli tööaegu.');
+        run('DELETE FROM hours WHERE employee=?', employee.id);
+        for (const day of body.days) {
+          const start = integer(day?.start, 0, 1439);
+          const end = integer(day.end, start + 1, 1440);
+          requireValue(!day.pause || (day.pause.start >= start && day.pause.end <= end), 'Paus peab jääma tööaja sisse.');
+          run('INSERT OR REPLACE INTO hours VALUES (?,?,?,?)', employee.id, integer(day.weekday, 0, 6), start, end);
+        }
+        saveBreaks(employee.id, body.days.filter(day => day.pause).map(day => ({ weekday: day.weekday, ...day.pause })));
+        break;
+      }
+      case '/api/branding': {
+        if (body.theme !== undefined) {
+          requireValue(THEMES.includes(body.theme), 'Vali värviteema.');
+          run('UPDATE businesses SET theme=? WHERE id=?', body.theme, id);
+        }
+        if (body.logo === null) run('DELETE FROM business_logos WHERE business=?', id);
+        else if (body.logo !== undefined) {
+          const data = Buffer.from(label(body.logo, 280000), 'base64');
+          // Faili tüüp tuvastatakse sisu, mitte nime järgi. SVG-d ei lubata, sest see võib sisaldada skripti.
+          const type = data.subarray(0, 4).toString('hex') === '89504e47' ? 'image/png' : data.subarray(0, 3).toString('hex') === 'ffd8ff' ? 'image/jpeg'
+            : data.subarray(0, 4).toString() === 'RIFF' && data.subarray(8, 12).toString() === 'WEBP' ? 'image/webp' : null;
+          requireValue(type, 'Logo peab olema PNG, JPG või WebP pilt.');
+          run('INSERT OR REPLACE INTO business_logos VALUES (?,?,?,?)', id, type, data, Date.now());
+        }
         break;
       }
       case '/api/staff-account': {
@@ -923,10 +1011,11 @@ async function api(req, res, url) {
   });
 }
 
-const assets = new Map([
-  ['/', ['index.html', 'text/html']], ['/app.js', ['app.js', 'text/javascript']], ['/style.css', ['style.css', 'text/css']],
-  ['/icon.svg', ['icon.svg', 'image/svg+xml']], ['/date-format.js', ['date-format.js', 'text/javascript']], ['/date-picker.js', ['date-picker.js', 'text/javascript']]
-]);
+// Serveeritakse ainult public-kausta faile, mis on serveri käivitamisel olemas.
+const types = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', svg: 'image/svg+xml', woff: 'font/woff' };
+const assets = new Map(readdirSync(new URL('./public/', import.meta.url)).filter(name => types[name.split('.').at(-1)])
+  .map(name => ['/' + name, [name, types[name.split('.').at(-1)]]]));
+assets.set('/', assets.get('/index.html'));
 http.createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
@@ -939,10 +1028,18 @@ http.createServer(async (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
       res.end(JSON.stringify(await api(req, res, url)));
       if (req.method === 'POST') void deliverEmails();
+    } else if (url.pathname === '/logo' && req.method === 'GET') {
+      const logo = one('SELECT l.type,l.data FROM business_logos l JOIN businesses b ON b.id=l.business WHERE b.slug=?', url.searchParams.get('company') || '');
+      requireValue(logo, 'Logo puudub.', 404);
+      res.setHeader('Content-Type', logo.type);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.end(logo.data);
     } else {
       const asset = assets.get(url.pathname);
       requireValue(asset && req.method === 'GET', 'Lehte ei leitud.', 404);
-      res.setHeader('Content-Type', asset[1] + '; charset=utf-8');
+      res.setHeader('Content-Type', asset[1]);
+      // Pärast uuendust peab brauser alati küsima uue versiooni.
+      res.setHeader('Cache-Control', 'no-cache');
       res.end(readFileSync(new URL('./public/' + asset[0], import.meta.url)));
     }
   } catch (error) {

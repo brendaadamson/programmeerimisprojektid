@@ -14,7 +14,7 @@ See on kontrollnimekiri. Serverit ja e-kirjade saatmist pole veel päriselt sead
 Alusta tühja andmebaasiga. Ära kasuta demo ega koolitöö andmebaasi.
 
 1. Loo andmebaas ja ettevõte oma arvutis: `AJORA_DB=/täielik/tee/ettevote.sqlite npm start`.
-2. Ava leht, vali **Konto → Lisa ettevõte** ning kasuta tugevat parooli.
+2. Ava leht, loo ettevõte ning kasuta tugevat parooli.
 3. Lisa teenused, töötajad, tööajad ja kontaktid. Peata server ja vii fail serverisse kaitstud kausta.
 
 ## 3. Serveri seaded

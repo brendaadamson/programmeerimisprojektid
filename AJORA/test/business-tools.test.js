@@ -179,6 +179,50 @@ test('passwords, rooms, payments, stock and client data', { timeout: 20000 }, as
     assert.equal(count(copy), count(db));
     copy.close();
   });
+  await t.test('two weeks of times, whole-week hours and booking notes', async () => {
+    const from = '2027-02-01';
+    await ok(owner('week-hours', { employee: 2, days: [{ weekday: 1, start: 540, end: 720, pause: { start: 600, end: 630 } }] }));
+    await status(owner('week-hours', { employee: 2, days: [{ weekday: 1, start: 540, end: 720, pause: { start: 700, end: 730 } }] }), 400);
+    await status(staff('week-hours', { employee: 1, days: [] }), 403);
+    await status(rival('week-hours', { employee: 2, days: [] }), 404);
+    const all = await ok(visitor(`availability?service=2&from=${from}`));
+    assert.equal(all.length, 14);
+    assert.deepEqual(all[0].times.find(x => x.start === 540).employees, [1, 2]);
+    const one = await ok(visitor(`availability?service=2&employee=2&from=${from}`));
+    assert.deepEqual(one[0].times.map(x => x.start), [540, 630, 645, 660]);
+    assert.deepEqual(one[1].times, []);
+    await status(visitor(`availability?service=2&employee=2&from=${from}&team=1`), 403);
+    await status(client('teine')(`availability?service=2&from=${from}`), 404);
+    const { link } = await ok(visitor('guest-book', { service: 2, employee: 2, day: from, start: 540, contact, note: 'Tulen varem' }));
+    assert.equal((await ok(owner('bookings'))).find(b => b.day === from).note, 'Tulen varem');
+    const own = { token: link.split('#guest=')[1], action: 'availability', from };
+    assert.deepEqual((await ok(visitor('guest-booking', own)))[0].times.map(x => x.start), [630, 645, 660]);
+    await ok(staff('calendar-settings', { employee: 1, action: 'breaks', days: [{ weekday: 1, start: 720, end: 750 }] }));
+    await status(staff('calendar-settings', { employee: 2, action: 'breaks', days: [] }), 403);
+  });
+
+  await t.test('services keep their people and rooms inside one company', async () => {
+    const { id } = await ok(owner('service', { name: 'Uus', minutes: 30, cents: 100, category: 'Rühm', description: 'Kirjeldus', employees: [1], products: [{ product: 1, quantity: 2 }] }));
+    const catalog = await ok(owner('catalog'));
+    assert.ok(catalog.assignments.some(a => a.employee === 1 && a.service === id));
+    assert.equal(catalog.services.find(x => x.id === id).category, 'Rühm');
+    await status(rival('service', { name: 'Vale', minutes: 30, cents: 100, employees: [1] }), 404);
+  });
+
+  await t.test('theme and logo accept only safe values', async () => {
+    await status(owner('branding', { theme: 'url(evil)' }), 400);
+    await status(staff('branding', { theme: 'meri' }), 403);
+    await ok(owner('branding', { theme: 'meri' }));
+    await status(owner('branding', { logo: Buffer.from('<svg onload="x">').toString('base64') }), 400);
+    const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(20)]);
+    await ok(owner('branding', { logo: png.toString('base64') }));
+    const response = await fetch(`${base}/logo?company=proov`);
+    assert.equal(response.headers.get('content-type'), 'image/png');
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+    assert.ok(Buffer.from(await response.arrayBuffer()).equals(png));
+    assert.equal((await ok(visitor('catalog'))).business.theme, 'meri');
+    for (const path of ['/server.js', '/..%2fserver.js', '/ajora.sqlite']) assert.equal((await fetch(base + path)).status, 404);
+  });
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
 });
 

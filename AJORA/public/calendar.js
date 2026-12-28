@@ -1,0 +1,245 @@
+// Meeskonna vaated: „Täna“, kalender, broneeringu detailid ja uus broneering.
+import { app, api, addCalendarDays, area, ask, calendarDate, count, dateField, dateLabel, dateValue, duration, esc, euros, field, formEnd, icon, longDate, methodNames, mondayOf, money, monthName, mountDates, onClick, onSubmit, openSheet, options, pageHead, refresh, select, time, toast, toCents, tone, weekOrder, weekdays } from './core.js';
+import { timePicker } from './time-picker.js';
+import { moveSheet } from './booking.js';
+
+const view = { mode: 'day', day: '', person: 0 };
+const clientOf = b => b.clientName || b.clientEmail || 'Nimeta klient';
+const isOwner = () => app.catalog.user.role === 'owner';
+const nowMinutes = () => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Tallinn', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts().map(x => [x.type, x.value])); return Number(p.hour) * 60 + Number(p.minute); };
+const byTime = (a, b) => a.day.localeCompare(b.day) || a.start - b.start;
+function state(b) {
+  if (b.status === 'cancelled') return ['Tühistatud', 'off'];
+  if (b.visit === 'noshow') return ['Ei ilmunud', 'bad'];
+  if (b.paid) return ['Tasutud', 'good'];
+  if (b.visit === 'done') return ['Tasumata', 'warn'];
+  return b.paidCents ? ['Ettemaks tasutud', 'good'] : null;
+}
+const badge = b => { const s = state(b); return s ? `<span class="badge ${s[1]}">${s[0]}</span>` : ''; };
+
+export async function todayPage(root, current) {
+  const { catalog } = app;
+  const [items, totals, birthdays, setup] = await Promise.all([api('bookings'), api('today'), api('birthdays'), isOwner() ? api('manage') : null]);
+  if (!current()) return;
+  const now = nowMinutes(), today = catalog.today;
+  const active = items.filter(b => b.status === 'confirmed').sort(byTime);
+  const list = active.filter(b => b.day === today);
+  const next = list.find(b => !b.visit && b.end > now);
+  const open = active.filter(b => !b.visit && (b.day < today || (b.day === today && b.end <= now))).reverse();
+  const unpaid = active.filter(b => b.visit === 'done' && !b.paid).reverse();
+  const names = birthdays.filter(b => b.monthDay === today.slice(5)).map(b => b.name);
+  const missing = setup ? [[!setup.services.length, 'Lisa esimene teenus', 'settings/services'], [!setup.employees.length, 'Lisa inimene, kes teenuseid teeb', 'settings/team'],
+    [setup.employees.length > 0 && !setup.hours.length, 'Määra tööajad', 'settings/team'], [setup.services.length > 0 && setup.employees.length > 0 && !catalog.assignments.length, 'Vali, kes milliseid teenuseid teeb', 'settings/services'],
+    [!catalog.business.phone && !catalog.business.email, 'Lisa klientidele kontaktandmed', 'settings/company']].filter(item => item[0]) : [];
+  const row = b => `<li><button type="button" class="agenda-row ${tone(b.employee)}${b === next ? ' next' : ''}${b.visit || b.end <= now && b.day === today ? ' past' : ''}" data-booking="${b.id}">
+    <span class="agenda-time"><b>${time(b.start)}</b><small>${time(b.end)}</small></span><span class="agenda-main"><strong>${esc(clientOf(b))}</strong><small>${esc(b.serviceName)}${isOwner() ? `, ${esc(b.employeeName)}` : ''}${b.roomName ? `, ${esc(b.roomName)}` : ''}</small></span>${b === next ? `<span class="badge brand">${b.start <= now ? 'Praegu' : 'Järgmine'}</span>` : badge(b)}</button></li>`;
+  const attention = (title, group, note) => group.length ? `<section class="panel"><h2>${title}</h2><p class="muted">${note}</p><ul class="rows">${group.slice(0, 5).map(b => `<li><button type="button" class="row-button" data-booking="${b.id}"><span><strong>${esc(clientOf(b))}</strong><small>${dateLabel(b.day)} kell ${time(b.start)}, ${esc(b.serviceName)}</small></span>${b.visit ? `<b>${money(b.cents - b.paidCents)}</b>` : icon('next')}</button></li>`).join('')}</ul>${group.length > 5 ? `<p class="muted">Ja veel ${group.length - 5}.</p>` : ''}</section>` : '';
+  root.innerHTML = pageHead(longDate(today), `<button type="button" id="new">${icon('plus')}Uus broneering</button>`) + `<div class="today">
+    <div>${missing.length ? `<section class="panel setup"><h2>Tee AJORA kasutusvalmis</h2><ul class="rows">${missing.map(([, text, link]) => `<li><a class="row-button" href="#${link}"><span>${text}</span>${icon('next')}</a></li>`).join('')}</ul></section>` : ''}
+      ${list.length ? `<ul class="agenda">${list.map(row).join('')}</ul>` : '<p class="empty">Täna pole ühtegi broneeringut.</p>'}</div>
+    <aside><dl class="figures"><div><dt>Aegu täna</dt><dd>${list.length}</dd></div><div><dt>Täna laekunud</dt><dd>${money(totals.paid + totals.sales)}</dd></div></dl>
+      ${names.length ? `<p class="note">Täna on sünnipäev: <strong>${names.map(esc).join(', ')}</strong></p>` : ''}
+      ${catalog.lowStock ? `<a class="note warn" href="#stock">${count(catalog.lowStock, 'toode on', 'toodet on')} otsa saamas. Vaata ladu.</a>` : ''}
+      ${attention('Märgi, kas klient käis', open, 'Siis on laoseis ja aruanded õiged.')}${attention('Maksmata külastused', unpaid, 'Klient käis, makset pole veel lisatud.')}</aside></div>`;
+  onClick(root, '#new', () => newBooking({}));
+  onClick(root, '[data-booking]', button => bookingSheet(items.find(b => b.id === Number(button.dataset.booking))));
+}
+
+export async function calendarPage(root, current) {
+  const { catalog } = app;
+  view.day ||= catalog.today;
+  const [items, birthdays] = await Promise.all([api('bookings'), api('birthdays')]);
+  if (!current()) return;
+  if (!catalog.employees.some(e => e.id === view.person)) view.person = 0;
+  const people = isOwner() ? catalog.employees : catalog.employees.filter(e => e.id === catalog.user.employee);
+  const shown = items.filter(b => !view.person || b.employee === view.person).sort(byTime);
+  const active = shown.filter(b => b.status === 'confirmed');
+  const birthdayNames = day => birthdays.filter(b => b.monthDay === day.slice(5)).map(b => b.name);
+
+  function draw() {
+    const monday = mondayOf(view.day);
+    const title = view.mode === 'day' ? longDate(view.day) : view.mode === 'week' ? `${dateLabel(monday).slice(0, 6)}–${dateLabel(addCalendarDays(monday, 6))}` : monthName(view.day);
+    root.innerHTML = pageHead('Kalender', `<button type="button" id="new">${icon('plus')}Uus broneering</button>`) + `<div class="calendar-bar">
+      <div class="calendar-move"><button type="button" class="quiet" data-shift="-1" aria-label="Eelmine">${icon('back')}</button><button type="button" class="secondary" data-today>Täna</button><button type="button" class="quiet" data-shift="1" aria-label="Järgmine">${icon('next')}</button></div>
+      <h2 aria-live="polite">${title}</h2>
+      ${isOwner() && people.length > 1 ? `<label class="inline-select"><span class="sr">Spetsialist</span><select id="person">${options([[0, 'Kogu meeskond'], ...people.map(e => [e.id, e.name])], view.person)}</select></label>` : ''}
+      <div class="segments" role="group" aria-label="Vaade">${[['day', 'Päev'], ['week', 'Nädal'], ['month', 'Kuu']].map(([id, name]) => `<button type="button" data-mode="${id}" aria-pressed="${view.mode === id}">${name}</button>`).join('')}</div></div>
+      <details class="picker-jump"><summary>Mine kuupäevale</summary>${dateField('jump', 'Kuupäev', { value: view.day })}</details><div id="calendar"></div>`;
+    const box = root.querySelector('#calendar');
+    if (view.mode === 'month') month(box);
+    else if (view.mode === 'week') timeline(box, Array.from({ length: 7 }, (_, index) => {
+      const day = addCalendarDays(monday, index);
+      return { day, title: `<button type="button" class="column-title" data-open-day="${day}"${day === catalog.today ? ' aria-current="date"' : ''}>${weekdays[weekOrder[index]].slice(0, 1)} ${Number(day.slice(8))}</button>`, birthdays: birthdayNames(day), bookings: active.filter(b => b.day === day), person: view.person };
+    }));
+    else {
+      const onDay = active.filter(b => b.day === view.day);
+      const columns = people.filter(e => !view.person || e.id === view.person);
+      // Ka mitteaktiivse spetsialisti olemasolevad ajad peavad päevavaates näha olema.
+      for (const b of onDay) if (!columns.some(e => e.id === b.employee)) columns.push({ id: b.employee, name: b.employeeName });
+      timeline(box, columns.map(e => ({ day: view.day, title: `<span class="column-title"><i class="dot ${tone(e.id)}"></i>${esc(e.name)}</span>`, birthdays: [], bookings: onDay.filter(b => b.employee === e.id), person: e.id })));
+      const names = birthdayNames(view.day), cancelled = shown.filter(b => b.day === view.day && b.status === 'cancelled');
+      if (names.length) box.insertAdjacentHTML('afterbegin', `<p class="note">Sünnipäev: <strong>${names.map(esc).join(', ')}</strong></p>`);
+      if (cancelled.length) box.insertAdjacentHTML('beforeend', `<details class="cancelled"><summary>Tühistatud (${cancelled.length})</summary><ul class="rows">${cancelled.map(b => `<li><span>${time(b.start)} ${esc(clientOf(b))}<small>${esc(b.serviceName)}, ${esc(b.employeeName)}</small></span></li>`).join('')}</ul></details>`);
+    }
+    bind(box);
+  }
+  function bind(box) {
+    mountDates(root, catalog.today);
+    onClick(root, '#new', () => newBooking({ day: view.day, employee: view.person }));
+    onClick(root, '[data-today]', () => { view.day = catalog.today; draw(); });
+    onClick(root, '[data-shift]', button => {
+      const step = Number(button.dataset.shift);
+      if (view.mode === 'month') { const date = calendarDate(view.day.slice(0, 7) + '-01'); date.setUTCMonth(date.getUTCMonth() + step); view.day = date.toISOString().slice(0, 10); }
+      else view.day = addCalendarDays(view.day, view.mode === 'week' ? step * 7 : step);
+      draw();
+      root.querySelector(`[data-shift="${step}"]`).focus();
+    });
+    onClick(root, '[data-mode]', button => { view.mode = button.dataset.mode; draw(); root.querySelector(`[data-mode="${view.mode}"]`).focus(); });
+    root.querySelector('#person')?.addEventListener('change', event => { view.person = Number(event.target.value); void app.render(); });
+    root.querySelector('[name="jump"]').addEventListener('change', event => { const value = dateValue(event.target); if (value) { view.day = value; draw(); } });
+    onClick(box, '[data-open-day]', button => { view.day = button.dataset.openDay; view.mode = 'day'; draw(); });
+    onClick(box, '[data-booking]', button => bookingSheet(items.find(b => b.id === Number(button.dataset.booking))));
+    for (const lane of box.querySelectorAll('[data-lane]')) lane.addEventListener('click', event => {
+      const bounds = lane.getBoundingClientRect();
+      const minute = event.detail ? Number(lane.dataset.first) + Math.floor((event.clientY - bounds.top) / bounds.height * Number(lane.dataset.length) / 15) * 15 : null;
+      newBooking({ day: lane.dataset.day, employee: Number(lane.dataset.lane), start: minute });
+    });
+  }
+  function timeline(box, columns) {
+    if (!columns.length) { box.innerHTML = '<p class="empty">Kalendri nägemiseks lisa meeskonda vähemalt üks spetsialist.</p>'; return; }
+    const all = columns.flatMap(column => column.bookings);
+    const first = Math.floor(Math.min(480, ...all.map(b => b.start)) / 60), last = Math.ceil(Math.max(1200, ...all.map(b => b.end)) / 60);
+    const length = (last - first) * 60, now = nowMinutes();
+    box.innerHTML = `<div class="timeline-scroll" tabindex="0" role="region" aria-label="Ajatelg"><div class="timeline"><div class="hours"><div class="column-head"></div><div class="lane">${Array.from({ length: last - first }, (_, i) => `<span>${time((first + i) * 60)}</span>`).join('')}</div></div>
+      ${columns.map(column => {
+        // Kattuvad ajad paigutatakse kõrvuti; laius arvutatakse iga kattuva rühma kohta eraldi.
+        const placed = [];
+        let group = [], ends = [], groupEnd = -1;
+        const close = () => { for (const item of group) item.lanes = ends.length; group = []; ends = []; };
+        for (const b of column.bookings) {
+          if (b.start >= groupEnd) { close(); groupEnd = -1; }
+          let lane = ends.findIndex(end => end <= b.start);
+          if (lane < 0) lane = ends.length;
+          ends[lane] = b.end; groupEnd = Math.max(groupEnd, b.end);
+          const item = { b, lane }; group.push(item); placed.push(item);
+        }
+        close();
+        return `<section><div class="column-head">${column.title}${column.birthdays.length ? `<small class="birthday" title="${esc(column.birthdays.join(', '))}">Sünnipäev: ${esc(column.birthdays.join(', '))}</small>` : ''}</div><div class="lane">
+          ${column.day >= catalog.today ? `<button type="button" class="lane-add" data-lane="${column.person}" data-day="${column.day}" data-first="${first * 60}" data-length="${length}" aria-label="Lisa broneering, ${longDate(column.day)}"></button>` : ''}
+          ${column.day === catalog.today && now > first * 60 && now < last * 60 ? `<i class="now" data-top="${(now - first * 60) / length * 100}"></i>` : ''}
+          ${placed.map(({ b, lane, lanes }) => `<button type="button" class="block ${tone(b.employee)}${b.visit === 'noshow' ? ' missed' : b.visit ? ' done' : ''}" data-booking="${b.id}" data-top="${(b.start - first * 60) / length * 100}" data-height="${(b.end - b.start) / length * 100}"
+            data-left="${lane / lanes * 100}" data-width="${100 / lanes}" aria-label="${time(b.start)}–${time(b.end)}, ${esc(clientOf(b))}, ${esc(b.serviceName)}"><b>${time(b.start)}</b> <strong>${esc(clientOf(b))}</strong><span>${esc(b.serviceName)}</span></button>`).join('')}</div></section>`;
+      }).join('')}</div></div>`;
+    const grid = box.querySelector('.timeline');
+    grid.style.setProperty('--rows', last - first);
+    grid.style.setProperty('--columns', columns.length);
+    for (const element of grid.querySelectorAll('[data-top]')) for (const name of ['top', 'height', 'left', 'width']) if (element.dataset[name]) element.style.setProperty(name, `${element.dataset[name]}%`);
+  }
+  function month(box) {
+    const start = view.day.slice(0, 7);
+    let day = mondayOf(start + '-01');
+    const cells = [];
+    do { for (let i = 0; i < 7; i++, day = addCalendarDays(day, 1)) cells.push(day); } while (day.slice(0, 7) === start);
+    box.innerHTML = `<div class="month"><div class="month-names" aria-hidden="true">${weekOrder.map(d => `<span>${weekdays[d].slice(0, 1)}</span>`).join('')}</div><div class="month-grid">${cells.map(date => {
+      if (date.slice(0, 7) !== start) return '<span></span>';
+      const list = active.filter(b => b.day === date), names = birthdayNames(date);
+      return `<button type="button" data-open-day="${date}"${date === catalog.today ? ' aria-current="date"' : ''} aria-label="${longDate(date)}, ${count(list.length, 'broneering', 'broneeringut')}${names.length ? `, sünnipäev: ${esc(names.join(', '))}` : ''}"><b>${Number(date.slice(8))}</b>
+        ${list.length ? `<span class="month-count">${list.length}</span><span class="month-dots">${list.slice(0, 6).map(b => `<i class="dot ${tone(b.employee)}"></i>`).join('')}</span>` : ''}${names.length ? '<small>Sünnipäev</small>' : ''}</button>`;
+    }).join('')}</div></div>`;
+  }
+  draw();
+}
+
+export function bookingSheet(b) {
+  const { today } = app.catalog;
+  const sheet = openSheet('Broneering', '');
+  const act = async (data, text) => {
+    const result = await api('booking-action', { id: b.id, ...data });
+    b = (await api('bookings')).find(item => item.id === b.id);
+    draw();
+    void refresh(text + (result.shortages?.length ? ` Kontrolli laoseisu: ${result.shortages.join(', ')}.` : ''));
+  };
+  function draw() {
+    const due = b.cents - b.paidCents, open = b.status === 'confirmed';
+    sheet.querySelector('.sheet-body').innerHTML = `<div class="sheet-lead ${tone(b.employee)}"><h3>${esc(clientOf(b))}</h3><p>${longDate(b.day)}<br><b>${time(b.start)}–${time(b.end)}</b></p>${badge(b)}</div>
+      <dl class="summary"><div><dt>Teenus</dt><dd>${esc(b.serviceName)}, ${duration(b.end - b.start)}</dd></div><div><dt>Spetsialist</dt><dd>${esc(b.employeeName)}</dd></div>
+        ${b.roomName ? `<div><dt>Ruum</dt><dd>${esc(b.roomName)}</dd></div>` : ''}${b.clientPhone ? `<div><dt>Telefon</dt><dd><a href="tel:${esc(b.clientPhone.replace(/[^+\d]/g, ''))}">${esc(b.clientPhone)}</a></dd></div>` : ''}
+        ${b.clientEmail ? `<div><dt>E-post</dt><dd><a href="mailto:${esc(b.clientEmail)}">${esc(b.clientEmail)}</a></dd></div>` : ''}${b.note ? `<div><dt>Märkus</dt><dd>${esc(b.note)}</dd></div>` : ''}
+        <div><dt>Hind</dt><dd>${money(b.cents)}${b.paidCents ? `<br>Tasutud ${money(b.paidCents)}` : ''}</dd></div></dl>
+      ${!open ? '' : `${b.day <= today && !b.visit ? '<section class="ask-visit"><h3>Kas klient käis?</h3><div class="form-actions"><button type="button" data-visit="done">Käis kohal</button><button type="button" class="secondary" data-visit="noshow">Ei ilmunud</button></div></section>' : ''}
+      ${!b.paid && b.visit !== 'noshow' ? due > 0 ? `<details class="pay"${b.visit === 'done' ? ' open' : ''}><summary>Lisa makse</summary><form class="stack"><div class="pair">${euros('amount', 'Summa eurodes', due, { min: 0.01, attrs: `max="${due / 100}"` })}${select('method', 'Makseviis', Object.entries(methodNames), 'card')}</div>
+        <p class="muted">Ettemaksu puhul kirjuta väiksem summa.</p>${formEnd('Salvesta makse')}</form></details>` : '<button type="button" class="secondary" data-free>Märgi tasutuks</button>' : ''}
+      <div class="sheet-foot">${!b.visit && !b.paid ? '<button type="button" class="secondary" data-move>Muuda aega</button><button type="button" class="quiet danger-text" data-cancel>Tühista broneering</button>' : ''}
+        ${b.visit ? '<button type="button" class="quiet" data-undo>Võta külastuse märge tagasi</button>' : ''}${b.paid || b.paidCents ? '<button type="button" class="quiet" data-unpaid>Eemalda maksed</button>' : ''}</div>`}`;
+    const form = sheet.querySelector('form');
+    if (form) onSubmit(form, values => act({ action: 'payment', cents: toCents(values.amount), method: values.method }, 'Makse on salvestatud.'));
+    onClick(sheet, '[data-free]', () => act({ action: 'paid', paid: true }, 'Märgitud tasutuks.'));
+    onClick(sheet, '[data-visit]', button => act({ action: 'visit', visit: button.dataset.visit }, button.dataset.visit === 'done' ? 'Külastus on märgitud.' : 'Märgitud: klient ei ilmunud.'));
+    onClick(sheet, '[data-undo]', () => act({ action: 'visit', visit: null }, 'Märge on tagasi võetud.'));
+    onClick(sheet, '[data-unpaid]', async () => { if (await ask('Kas eemaldad maksed?', `Broneeringu maksed kokku ${money(b.paidCents)} kaovad aruandest.`, 'Eemalda maksed')) await act({ action: 'paid', paid: false }, 'Maksed on eemaldatud.'); });
+    onClick(sheet, '[data-cancel]', async () => { if (await ask('Kas tühistad broneeringu?', `${clientOf(b)}, ${longDate(b.day)} kell ${time(b.start)}.`, 'Tühista broneering')) await act({ action: 'cancel' }, 'Broneering on tühistatud.'); });
+    onClick(sheet, '[data-move]', () => { sheet.close(); moveSheet(b, from => api('availability', null, { service: b.service, employee: b.employee, booking: b.id, from, team: 1 }), async slot => {
+      await api('booking-action', { id: b.id, action: 'move', day: slot.day, start: slot.start });
+      view.day = slot.day;
+      await refresh('Uus aeg on salvestatud.');
+    }); });
+  }
+  draw();
+}
+
+export async function newBooking({ day = '', employee = 0, start = null, client = null }) {
+  const { employees, services, assignments, user } = app.catalog;
+  const clients = await api('booking-clients');
+  const people = employees.filter(e => (user.role === 'owner' || e.id === user.employee) && assignments.some(a => a.employee === e.id && services.some(s => s.id === a.service)));
+  if (!people.length) { toast('Lisa enne spetsialist ja vali tema teenused.', true); return; }
+  const does = (person, service) => assignments.some(a => a.employee === person && a.service === service);
+  let person = people.some(e => e.id === employee) ? employee : people[0].id;
+  let chosen = clients.find(c => c.id === client) ?? null, slot = null, fresh = false;
+  const sheet = openSheet('Uus broneering', `<form class="stack"><section id="who"></section>
+    ${people.length > 1 ? select('employee', 'Spetsialist', people.map(e => [e.id, e.name]), person) : ''}<label class="field"><span>Teenus</span><select name="service"></select></label>
+    <div><div id="picker"></div></div>${area('note', 'Märkus', '', { rows: 2 })}${formEnd('Salvesta broneering')}</form>`);
+  const form = sheet.querySelector('form'), who = sheet.querySelector('#who'), service = form.elements.service;
+  function drawWho(focus) {
+    if (chosen) who.innerHTML = `<div class="chosen-client"><span><strong>${esc(chosen.name)}</strong><small>${esc(chosen.phone)}</small></span><button type="button" class="quiet" data-change>Muuda</button></div>`;
+    else if (fresh) who.innerHTML = `<div class="pair">${field('firstName', 'Eesnimi', '', { attrs: 'maxlength="100" autocomplete="off"' })}${field('lastName', 'Perekonnanimi', '', { attrs: 'maxlength="100" autocomplete="off"' })}</div><div class="pair">${field('phone', 'Telefon', '', { type: 'tel', attrs: 'maxlength="32" autocomplete="off"' })}${field('email', 'E-post', '', { type: 'email', required: false, attrs: 'maxlength="254" autocomplete="off"' })}</div><button type="button" class="quiet" data-change>Otsi olemasolevat klienti</button>`;
+    else who.innerHTML = `<label class="field"><span>Klient</span><input type="search" placeholder="Otsi nime või telefoni järgi" autocomplete="off"></label><div class="matches"></div><button type="button" class="secondary" data-new>${icon('plus')}Uus klient</button>`;
+    onClick(who, '[data-change]', () => { chosen = null; fresh = false; drawWho(true); });
+    onClick(who, '[data-new]', () => { fresh = true; drawWho(true); });
+    const search = who.querySelector('[type="search"]');
+    const match = () => {
+      const text = search.value.trim().toLowerCase(), digits = text.replace(/\D/g, '');
+      const found = text ? clients.filter(c => c.name.toLowerCase().includes(text) || digits.length > 2 && c.phone?.replace(/\D/g, '').includes(digits)).slice(0, 6) : [];
+      who.querySelector('.matches').innerHTML = found.map(c => `<button type="button" class="row-button" data-pick="${c.id}"><span><strong>${esc(c.name)}</strong><small>${esc(c.phone)}</small></span></button>`).join('') || (text ? '<p class="muted">Sellist klienti pole. Lisa uus.</p>' : '');
+      onClick(who, '[data-pick]', button => { chosen = clients.find(c => c.id === Number(button.dataset.pick)); drawWho(); service.focus(); });
+    };
+    search?.addEventListener('input', match);
+    if (focus) who.querySelector('input')?.focus();
+  }
+  function drawServices() {
+    const keep = Number(service.value);
+    service.innerHTML = options(services.filter(s => does(person, s.id)).map(s => [s.id, `${s.name} (${duration(s.minutes)}, ${money(s.cents)})`]), keep);
+  }
+  let picker;
+  function drawPicker() {
+    const old = sheet.querySelector('#picker'), box = document.createElement('div');
+    box.id = 'picker';
+    old.replaceWith(box);
+    const from = slot ?? { day, start };
+    slot = null;
+    picker = timePicker(box, { day: from.day, start: from.start, load: date => api('availability', null, { service: service.value, employee: person, from: date, team: 1 }), onPick: value => { slot = value; } });
+  }
+  form.elements.employee?.addEventListener('change', event => { person = Number(event.target.value); drawServices(); drawPicker(); });
+  service.addEventListener('change', drawPicker);
+  drawWho(); drawServices(); drawPicker();
+  if (chosen) service.focus(); else who.querySelector('input')?.focus();
+  onSubmit(form, async values => {
+    if (!chosen && !fresh) throw new Error('Vali klient või lisa uus.');
+    if (!slot) throw new Error('Vali vaba kellaaeg.');
+    const { firstName, lastName, phone, email } = values;
+    try { await api('bookings', { service: Number(service.value), employee: person, day: slot.day, start: slot.start, note: values.note.trim(), ...(chosen ? { clientId: chosen.id } : { newClient: { firstName, lastName, phone, email } }) }); }
+    catch (error) { if (error.status === 409) await picker.reload(); throw error; }
+    view.day = slot.day;
+    sheet.close();
+    await refresh('Broneering on lisatud.');
+  });
+}

@@ -68,3 +68,23 @@
 
 - Vaadata rakendus üle ja otsustada, mida lisada või muuta.
 - Valida majutus ja seadistada e-kirjad.
+
+## 28.12.2026 – AJORA versioon 2.0, uus kasutajaliides
+
+### Tehtud tegevused
+
+- Kliendi broneerimine on kolme sammuga, vabad ajad on nuppudena ja kahe nädala päevad on korraga näha.
+- Lisandus leht „Täna“, kus on päeva broneeringud, märkimata külastused ja maksmata teenused.
+- Kalendris on päeva-, nädala- ja kuuvaade ning kõik broneeringu toimingud on ühes aknas.
+- Tööaeg ja pausid salvestatakse terve nädala kohta korraga.
+- Omanik saab valida värviteema ja lisada logo. Telefonis on menüü ekraani allservas.
+- Kasutajaliidese kood on jagatud teemade kaupa väiksematesse failidesse.
+- Andmebaasi uuendab migratsioon `006-experience.sql`. Kõik automaattestid läbisid.
+
+### AI kasutamine
+
+- Kujunduse, koodi ja testid tegi Claude. Mina andsin suuna ja soovisin mugavamat lahendust kliendile, teenindajale ja omanikule.
+
+### Järgmised tegevused
+
+- Proovida uut versiooni päris tööpäeva näitel ja panna muudatussoovid kirja.

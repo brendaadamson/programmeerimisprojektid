@@ -2,18 +2,18 @@
 <html lang="et">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>AJORA</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header class="top"><a class="brand" href="/">AJORA<span>.</span></a><nav id="nav" aria-label="Põhimenüü"></nav></header>
-  <main>
-    <div id="status" role="status" aria-live="polite"></div>
-    <div id="view"><p>Laen AJORA andmeid…</p></div>
-  </main>
-  <footer>AJORA · Broneerimine ja ettevõtte haldus · <a href="#privacy">Andmekaitse</a></footer>
+  <button type="button" class="skip">Liigu sisu juurde</button>
+  <header id="top"><a id="brand" href="/">AJORA</a><nav id="nav" aria-label="Põhimenüü"></nav></header>
+  <main id="view" tabindex="-1"><p class="empty">Laen…</p></main>
+  <footer><span>Broneerimine: AJORA</span><a href="#privacy">Andmekaitse</a></footer>
+  <nav id="tabbar" aria-label="Menüü"></nav>
+  <div id="toast" class="toast" popover="manual" role="status" aria-live="polite"></div>
 </body>
 </html>
