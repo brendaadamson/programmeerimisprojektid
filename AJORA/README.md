@@ -1,68 +1,50 @@
-# AJORA – universaalne broneerimis- ja haldusplatvorm
+# AJORA
 
-## 1. Eesmärk
+Eestikeelne veebirakendus teenusepakkujatele. Klient saab valida teenuse ja spetsialisti, broneerida aja ning oma broneeringuid muuta. Ettevõte saab hallata meeskonda, teenuseid, töögraafikuid, broneeringuid, kliendiajalugu ja ladu.
 
-AJORA eesmärk on luua veebipõhine broneerimis- ja haldussüsteem, mis aitab erinevatel teenusepakkujatel korraldada oma igapäevast tööd ühest keskkonnast.
+## Käivita Macis
 
-Süsteem võimaldab hallata teenuseid, töötajate graafikuid ja klientide broneeringuid. Eesmärk on muuta ettevõtete töökorraldus lihtsamaks ning vähendada käsitsi tehtavat tööd.
+1. Paki ZIP lahti ja ava kaust AJORA VS Code'is.
+2. Ava VS Code'is **Terminal → New Terminal**.
+3. Käivita järgmine käsk. Vajalik on Node.js 24 või uuem.
 
-## 2. Sihtgrupp
+   ```bash
+   AJORA_DEMO=1 npm start
+   ```
 
-- Ilusalongid ja iluteenindajad
-- Massöörid ja terapeudid
-- Autoremonditöökojad
-- Personaaltreenerid ja spordistuudiod
-- Konsultandid ja õpetajad
-- Erakliinikud
-- Kõik teised teenusepakkujad, kelle teenust saab aja alusel broneerida. 
+4. Ava brauseris [http://127.0.0.1:3000](http://127.0.0.1:3000).
 
-## 3. Funktsionaalsus
+Windows PowerShellis käivita `$env:AJORA_DEMO = "1"`, seejärel `npm start`. Rakendus loob käivitamisel faili `ajora.sqlite`. Sõltuvuste paigaldamist pole vaja.
 
-1. klientide haldamine;
-2. teenuste ja hinnakirjade koostamine;
-3. töötajate ja ruumide haldamine;
-4. individuaalsed töögraafikud;
-5. korduvbroneeringud;
-6. broneeringute kinnitamine ja tühistamine;
-7. automaatsed meeldetuletused;
-8. ettemaksed ja maksed;
-9. kliendikaardid ja teenuste ajalugu;
-10. statistika ja müügiaruanded;
-11. ettevõtte tulude ja kulude ülevaade.
-12. Toodete ja kaupade lisamine ning muutmine.
-13. Laos olevate koguste jälgimine.
-14. Toodete sisseostu ja müügi arvestus.
-15. Toodete kasutamise sidumine teenustega.
-16. Laos oleva kauba automaatne vähenemine pärast kasutamist või müüki.
-17. Minimaalse laoseisu määramine ja teavitused, kui kaup hakkab otsa saama.
-18. Tarnijate andmete haldamine.
-19. Inventuuri tegemine.
-20. Toodete omahinna ja müügihinna arvestus.
+## Proovi Stuudio B näidist
 
-## 4. Tehnoloogiad
+- Omaniku konto on `demo@ajora.test` ja parool on `Ajora-demo-2026`.
+- Kliendina proovi eraldi kontot. Vali **Konto → Loo kliendikonto**, seejärel teenus, spetsialist, tulevane tööpäev ja vaba kellaaeg.
+- Omanik näeb broneeringut kalendris. Omaniku ja kliendi korraga proovimiseks kasuta teise konto jaoks privaatakent.
+- Töötaja konto saad luua omaniku vaates. Töötaja näeb oma spetsialistiprofiili broneeringuid ja saab nende makseolekut muuta.
+- Stuudio B töögraafikud ja hinnad on näidisandmed.
 
-- HTML – veebilehe struktuur.
-- CSS – kujundus ja kasutajaliides.
-- JavaScript – funktsionaalsus.
-- Node.js – serveripoolne loogika.
-- Andmebaas – kasutajate, teenuste ja broneeringute salvestamiseks.
-- Git ja GitHub – versioonihaldus.
+## Loo enda ettevõte
 
-## 5. Teostusplaan
+Käivita rakendus tühja andmebaasiga käsuga `npm start`, ava avaleht ning vali **Lisa ettevõte**. Lisa omaniku vaates teenus ja spetsialist, seo need omavahel ning määra tööaeg. Kliendile mõeldud lehe aadress sisaldab ettevõtte tunnust, näiteks `/?company=stuudio-b#book`.
 
-1. Projekti kavandamine – süsteemi ülesehituse, kasutajarollide ja funktsioonide määratlemine.
-2. Kasutajaliidese loomine – veebikeskkonna kujundamine ning kliendi, teenusepakkuja ja administraatori vaadete loomine.
-3. Kasutajakontod ja ettevõtte profiilid – registreerimine, sisselogimine ja kasutajaõigused.
-4. Teenuste ja töötajate haldamine – teenuste, hindade, kestuste ja töögraafikute lisamine.
-5. Broneerimissüsteemi arendamine – kalendrid, vabade aegade kuvamine, broneerimine, muutmine ja tühistamine.
-6. Kliendihaldus – kliendiandmed, broneeringute ajalugu ja kliendikaardid.
-7. Laohaldus – toodete, koguste, tarnijate ja laoliikumiste jälgimine.
-8. Makse- ja teavitussüsteem – maksete arvestus, kinnitused ja automaatsed meeldetuletused.
-9. Statistika ja aruandlus – ettevõtte broneeringute, müügi ja laoseisu ülevaated.
-10.Testimine ja edasiarendamine – süsteemi testimine, vigade parandamine ja kasutajakogemuse parandamine.
+Kuvatud vabad ajad põhinevad spetsialisti nädalagraafikul, teenuse kestusel ja kinnitatud broneeringutel. Korduvbroneeringu kõik ajad peavad olema saadaval. Lao liikumised hõlmavad oste, müüki, käsitsi sisestatud teenusekulu ja inventuuri. Aruanne summeerib tasutuks märgitud broneeringud, tootemüügi, laoostud ja sisestatud kulud.
 
-## 6. Valmisoleku kriteeriumid
+## Broneeringute e-kirjad
 
-Projekt on valmis, kui kasutaja saab luua konto, lisada ja hallata teenuseid, vaadata vabu aegu ning teha broneeringuid. 
-Ettevõtte haldur saab hallata kliente, töötajate graafikuid, broneeringuid ja laoseisu.
-Süsteem võimaldab jälgida makseid ning kuvada ettevõtte tegevuse statistikat.
+Teenindaja saab kalendris lisada kliendi ilma sisselogimiskontota. E-posti aadress on sellel kliendikaardil valikuline ja seda kasutatakse broneeringu teavitusteks.
+
+Saatmiseks seadista [Resendis saatjadomeen](https://resend.com/docs/dashboard/domains/introduction) ning anna AJORA serverile keskkonnamuutujad `AJORA_RESEND_KEY` ja `AJORA_EMAIL_FROM`. Server saadab kinnituse uue broneeringu järel ning meeldetuletuse eelmisel päeval visiidi kellaajal. Kui broneerid pärast meeldetuletuse aega, saadetakse ainult kinnitus. AJORA server peab automaatseks saatmiseks töötama.
+
+## Failid
+
+| Fail | Otstarve |
+| --- | --- |
+| `server.js` | HTTP-server, kontoõigused, ärireeglid ja andmebaasipäringud |
+| `schema.sql` | SQLite'i tabelid ja broneeringute indeks |
+| `public/` | Eestikeelne brauseriliides |
+| `logi.md` | Esimese versiooni töölogi |
+
+## Versiooni ulatus
+
+Maksed registreeritakse käsitsi. Maksevärav, SMS-i saatmine, ruumide saadavus, platvormiülene administraator ja automaatne teenusepõhine laokulu on edasised arendused. Rakendus on ette nähtud kohalikuks käivitamiseks. Avaliku pilootkasutuse jaoks tuleb määrata majutus, turvaline ühendus, varundus ja kontode taastamise kord. Kasuta näidisrežiimi testandmetega.
