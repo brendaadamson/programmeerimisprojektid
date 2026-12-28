@@ -26,6 +26,6 @@ export function runtimeConfig(env = process.env) {
   if (publicUrl && (publicUrl.protocol !== 'https:' || publicUrl.pathname !== '/' || publicUrl.search || publicUrl.hash || publicUrl.username || publicUrl.password)) {
     throw new Error('AJORA_PUBLIC_URL peab olema AJORA HTTPS-juuraadress.');
   }
-  return { appEnv, production, demo, host, port, dbPath, secure, mailKey, mailFrom, mailEnabled, publicUrl,
+  return { openSignup: !production || env.AJORA_OPEN_SIGNUP === '1', trustProxy: env.AJORA_TRUST_PROXY === '1', appEnv, production, demo, host, port, dbPath, secure, mailKey, mailFrom, mailEnabled, publicUrl,
     allowMigration: !production || env.AJORA_MIGRATE === '1' };
 }

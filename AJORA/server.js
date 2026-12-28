@@ -5,10 +5,11 @@ import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypt
 import { bookingStartAt, canChangeAsClient, DAY_MS, localNow, today } from './booking-time.js';
 import { dateLabel } from './public/date-format.js';
 import { runtimeConfig } from './runtime-config.js';
+import { holidayName } from './holidays.js';
 
 const config = runtimeConfig();
 const db = new DatabaseSync(config.dbPath);
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 5;
 const demoOwnerEmail = 'demo@ajora.test';
 db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON');
 const run = (sql, ...args) => db.prepare(sql).run(...args);
@@ -45,6 +46,8 @@ transaction(() => {
   }
   if (version < 2) db.exec(readFileSync(new URL('./migrations/002-calendar-settings.sql', import.meta.url), 'utf8'));
   if (version < 3) db.exec(readFileSync(new URL('./migrations/003-booking-notifications.sql', import.meta.url), 'utf8'));
+  if (version < 4) db.exec(readFileSync(new URL('./migrations/004-time-off.sql', import.meta.url), 'utf8'));
+  if (version < 5) db.exec(readFileSync(new URL('./migrations/005-business-tools.sql', import.meta.url), 'utf8'));
 });
 function requireValue(condition, message, status = 400) {
   if (!condition) throw Object.assign(new Error(message), { status });
@@ -79,13 +82,23 @@ function emailAddress(value) {
 function optionalEmail(value) {
   return value == null || (typeof value === 'string' && !value.trim()) ? null : emailAddress(value);
 }
-function saveClientProfile(user, body, guest = false) {
-  const firstName = label(body.firstName, 100);
-  const lastName = label(body.lastName, 100);
-  const phone = label(body.phone, 32);
+function newPassword(value) {
+  const password = label(value, 128);
+  requireValue(password.length >= 10, 'Parool peab olema vähemalt 10 märki.');
+  return password;
+}
+const optionalText = (value, max) => value == null || value === '' ? '' : label(value, max);
+function phoneNumber(value) {
+  const phone = label(value, 32);
   const digits = phone.replace(/\D/g, '');
   requireValue(/^\+?[\d\s().-]+$/.test(phone) && digits.length >= 5 && digits.length <= 15, 'Sisesta kehtiv telefoninumber.');
-  const birthDate = guest && !body.birthDate ? '' : date(body.birthDate);
+  return phone;
+}
+function saveClientProfile(user, body) {
+  const firstName = label(body.firstName, 100);
+  const lastName = label(body.lastName, 100);
+  const phone = phoneNumber(body.phone);
+  const birthDate = !body.birthDate ? '' : date(body.birthDate);
   requireValue(!birthDate || (birthDate <= today() && birthDate >= '0001-01-01'), 'Sisesta kehtiv sünnikuupäev.');
   run(`INSERT INTO client_profiles (user, firstName, lastName, phone, birthDate) VALUES (?,?,?,?,?)
     ON CONFLICT(user) DO UPDATE SET firstName=excluded.firstName, lastName=excluded.lastName,
@@ -96,7 +109,7 @@ function createGuest(business, body, publicBooking = false) {
   const email = publicBooking ? emailAddress(body.email) : optionalEmail(body.email);
   const loginId = randomBytes(24).toString('hex') + '@guest.invalid';
   const client = run("INSERT INTO users(business,email,password,role) VALUES (?,?,?,'client')", business, loginId, '!').lastInsertRowid;
-  saveClientProfile(client, publicBooking ? { firstName: body.firstName, lastName: body.lastName, phone: body.phone } : body, true);
+  saveClientProfile(client, publicBooking ? { firstName: body.firstName, lastName: body.lastName, phone: body.phone } : body);
   run('INSERT INTO guest_clients VALUES (?,?)', client, email);
   return client;
 }
@@ -109,7 +122,7 @@ function owned(table, business, id) {
 const demoPassword = config.demo && transaction(() => {
   if (one('SELECT id FROM businesses WHERE slug=?', 'stuudio-b')) return;
   const generated = randomBytes(18).toString('base64url');
-  const business = run('INSERT INTO businesses(slug,name) VALUES (?,?)', 'stuudio-b', 'Stuudio B').lastInsertRowid;
+  const business = run('INSERT INTO businesses(slug,name,closeOnHolidays) VALUES (?,?,1)', 'stuudio-b', 'Stuudio B').lastInsertRowid;
   run('INSERT INTO users(business,email,password,role) VALUES (?,?,?,?)', business, demoOwnerEmail, passwordHash(generated), 'owner');
   for (const [name, service, minutes, cents] of [
     ['Spetsialist A', 'Geellakkimine', 60, 3000], ['Spetsialist B', 'Pediküür', 75, 4000],
@@ -120,12 +133,25 @@ const demoPassword = config.demo && transaction(() => {
     run('INSERT INTO assignments VALUES (?,?)', employee, serviceId);
     for (let day = 1; day <= 5; day++) run('INSERT INTO hours VALUES (?,?,?,?)', employee, day, 540, 1020);
   }
-  run('INSERT INTO products(business,name,supplier,stock,minimum,cost,price) VALUES (?,?,?,?,?,?,?)', business, 'Küünenahaõli', 'Näidistarnija', 3, 5, 400, 900);
+  const supplier = run('INSERT INTO suppliers(business,name) VALUES (?,?)', business, 'Näidistarnija').lastInsertRowid;
+  run('INSERT INTO products(business,name,supplier,supplierId,stock,minimum,cost,price) VALUES (?,?,?,?,?,?,?,?)', business, 'Küünenahaõli', 'Näidistarnija', supplier, 3, 5, 400, 900);
   return generated;
 });
 
 function canManageEmployee(user, employee) {
   return user?.role === 'owner' || (user?.role === 'staff' && user.employee === employee);
+}
+// Tagastab funktsiooni, mis leiab vahemikuks vaba ruumi: ruumi id, null (ruumi pole vaja) või undefined (kõik hõivatud).
+function roomFinder(business, service, day, excludedBooking = 0) {
+  const rooms = all('SELECT r.id,r.active FROM service_rooms sr JOIN rooms r ON r.id=sr.room WHERE sr.service=? ORDER BY r.id', service);
+  if (!rooms.length) return () => null;
+  const taken = all("SELECT room,start,end FROM bookings WHERE business=? AND day=? AND status='confirmed' AND room IS NOT NULL AND id<>?", business, day, excludedBooking);
+  return (start, end) => rooms.find(room => room.active && !taken.some(item => item.room === room.id && item.start < end && item.end > start))?.id;
+}
+function insertBooking(business, service, employee, client, day, start) {
+  const end = start + service.minutes;
+  return run('INSERT INTO bookings(business,employee,service,client,day,start,end,cents,room) VALUES (?,?,?,?,?,?,?,?,?)',
+    business, employee, service.id, client, day, start, end, service.cents, roomFinder(business, service.id, day)(start, end) ?? null).lastInsertRowid;
 }
 function slots(business, serviceId, employeeId, day, excludedBooking = 0, managed = false) {
   date(day);
@@ -136,23 +162,32 @@ function slots(business, serviceId, employeeId, day, excludedBooking = 0, manage
   if (!service.active || !employee.active || day < currentDay) return [];
   if (!one('SELECT 1 FROM assignments WHERE employee=? AND service=?', employeeId, serviceId)) return [];
   if (!managed && employee.maxAdvanceDays !== null && (Date.parse(day) - Date.parse(currentDay)) / DAY_MS > employee.maxAdvanceDays) return [];
+  // Puhkus või suletud ettevõte peatab kogu päeva, ka tänaseks eraldi avatud ajad.
+  if (one('SELECT 1 FROM time_off WHERE business=? AND (employee IS NULL OR employee=?) AND ? BETWEEN firstDay AND lastDay', business, employeeId, day)) return [];
 
   const ranges = day === currentDay ? all('SELECT start,end FROM same_day_openings WHERE employee=? AND day=?', employeeId, day) : [];
-  const normalHours = one('SELECT start,end FROM hours WHERE employee=? AND weekday=?', employeeId, new Date(day).getUTCDay());
+  const weekday = new Date(day).getUTCDay();
+  const holiday = one('SELECT closeOnHolidays FROM businesses WHERE id=?', business).closeOnHolidays && holidayName(day);
+  const normalHours = !holiday && one('SELECT start,end FROM hours WHERE employee=? AND weekday=?', employeeId, weekday);
+  // Paus kehtib tavagraafikule. Tänaseks eraldi avatud vahemik on teadlik erand.
+  const pause = one('SELECT start,end FROM breaks WHERE employee=? AND weekday=?', employeeId, weekday);
   const rangesWithPolicy = ranges.map(range => ({ ...range, earliest: now }));
   if (normalHours && (managed || day !== currentDay || employee.allowSameDay)) {
-    rangesWithPolicy.push({ ...normalHours, earliest: managed ? now : now + employee.minNoticeHours * 3600000 });
+    rangesWithPolicy.push({ ...normalHours, pause, earliest: managed ? now : now + employee.minNoticeHours * 3600000 });
   }
   if (!rangesWithPolicy.length) return [];
 
   const previous = excludedBooking && owned('bookings', business, excludedBooking);
   const duration = previous ? previous.end - previous.start : service.minutes;
   const bookings = all("SELECT start,end FROM bookings WHERE business=? AND employee=? AND day=? AND status='confirmed' AND id<>?", business, employeeId, day, excludedBooking);
+  const freeRoom = roomFinder(business, serviceId, day, excludedBooking);
   const result = new Set();
   for (const range of rangesWithPolicy) {
     for (let start = Math.ceil(range.start / 15) * 15; start + duration <= range.end; start += 15) {
       if (result.has(start) || (previous && day === previous.day && start === previous.start)) continue;
       if (bookings.some(item => item.start < start + duration && item.end > start)) continue;
+      if (range.pause && range.pause.start < start + duration && range.pause.end > start) continue;
+      if (freeRoom(start, start + duration) === undefined) continue;
       const instant = bookingStartAt(day, start);
       if (instant !== null && instant > now && instant >= range.earliest) result.add(start);
     }
@@ -161,9 +196,10 @@ function slots(business, serviceId, employeeId, day, excludedBooking = 0, manage
 }
 const bookingQuery = `SELECT b.*, e.name AS employeeName, s.name AS serviceName,
     CASE WHEN g.user IS NULL THEN u.email ELSE g.email END AS clientEmail,
-    p.firstName || ' ' || p.lastName AS clientName
+    p.firstName || ' ' || p.lastName AS clientName, r.name AS roomName,
+    (SELECT COALESCE(SUM(cents),0) FROM payments WHERE booking=b.id) AS paidCents
   FROM bookings b JOIN employees e ON e.id=b.employee JOIN services s ON s.id=b.service JOIN users u ON u.id=b.client
-  LEFT JOIN guest_clients g ON g.user=u.id LEFT JOIN client_profiles p ON p.user=u.id`;
+  LEFT JOIN guest_clients g ON g.user=u.id LEFT JOIN client_profiles p ON p.user=u.id LEFT JOIN rooms r ON r.id=b.room`;
 
 const { mailKey, mailFrom, mailEnabled, publicUrl } = config;
 if (mailEnabled && !publicUrl) console.warn('AJORA_PUBLIC_URL puudub: külalise halduslinki näidatakse ainult brauseris.');
@@ -200,6 +236,62 @@ function scheduleBookingEmails(bookingId, { updated = false, guestToken, notifyS
       `Klient: ${b.clientName || b.clientEmail || 'Nimi puudub'}\nTeenus: ${b.serviceName}\n${visit}`);
   }
 }
+function enqueueMail(recipient, subject, body) {
+  if (mailEnabled && recipient) run('INSERT INTO outbox(id,recipient,subject,body) VALUES (?,?,?,?)', randomBytes(16).toString('hex'), recipient, subject, `${subject}\n\n${body}`);
+}
+// Teadet tühistamisest saavad klient ja, kui tühistas klient, ka spetsialist.
+function sendCancellation(booking, byClient) {
+  const b = one(bookingQuery + ' WHERE b.id=?', booking.id);
+  if ((bookingStartAt(b.day, b.start) ?? 0) <= Date.now()) return;
+  const business = one('SELECT name,phone,email FROM businesses WHERE id=?', b.business);
+  const visit = `Teenus: ${b.serviceName}\nSpetsialist: ${b.employeeName}\n${dateLabel(b.day)} kell ${clockTime(b.start)}–${clockTime(b.end)}`;
+  const contact = [business.phone, business.email].filter(Boolean).join(', ');
+  enqueueMail(b.clientEmail, 'Broneering on tühistatud', `${business.name}\n${visit}${contact ? `\n\nKontakt: ${contact}` : ''}`);
+  if (byClient) enqueueMail(one('SELECT notificationEmail FROM employees WHERE id=?', b.employee).notificationEmail, 'Klient tühistas broneeringu', `Klient: ${b.clientName || b.clientEmail}\n${visit}`);
+}
+function resetLink(user, slug, hours) {
+  const token = randomBytes(32).toString('hex');
+  run('DELETE FROM password_resets WHERE user=? OR expires<=?', user, Date.now());
+  run('INSERT INTO password_resets VALUES (?,?,?)', tokenHash(token), user, Date.now() + hours * 3600000);
+  return `/?company=${encodeURIComponent(slug)}#reset=${token}`;
+}
+// Muudab laoseisu ja teavitab omanikku üks kord, kui kogus langeb alla miinimumi.
+function changeStock(product, delta, type, cents, { cost = null, booking = null } = {}) {
+  run('UPDATE products SET stock=stock+? WHERE id=?', delta, product.id);
+  run('INSERT INTO movements(product,type,quantity,cents,day,cost,booking) VALUES (?,?,?,?,?,?,?)', product.id, type, delta, cents, today(), cost, booking);
+  refreshLowStock(product.id);
+  return product.stock + delta;
+}
+function refreshLowStock(id) {
+  const product = one('SELECT * FROM products WHERE id=?', id);
+  const low = product.active === 1 && product.stock < product.minimum;
+  if (low && !product.lowNotified) {
+    for (const owner of all("SELECT email FROM users WHERE business=? AND role='owner'", product.business)) {
+      enqueueMail(owner.email, `Laoseis on madal: ${product.name}`, `Laos: ${product.stock}\nMiinimum: ${product.minimum}`);
+    }
+  }
+  run('UPDATE products SET lowNotified=? WHERE id=?', Number(low), id);
+}
+function setVisit(booking, visit) {
+  requireValue([null, 'done', 'noshow'].includes(visit), 'Vali külastuse olek.');
+  requireValue(visit === null || booking.day <= today(), 'Tulevast külastust ei saa veel toimunuks märkida.', 409);
+  if (booking.visit === visit) return {};
+  if (booking.visit === 'done') {
+    for (const used of all("SELECT * FROM movements WHERE booking=? AND type='consumption'", booking.id)) {
+      run('UPDATE products SET stock=stock-? WHERE id=?', used.quantity, used.product);
+      run('DELETE FROM movements WHERE id=?', used.id);
+      refreshLowStock(used.product);
+    }
+  }
+  run('UPDATE bookings SET visit=? WHERE id=?', visit, booking.id);
+  if (visit !== 'done') return {};
+  // Teenus on juba tehtud, seega ei peata puudujääk märkimist, vaid palub laoseisu üle vaadata.
+  const shortages = [];
+  for (const { quantity, ...product } of all('SELECT p.*,sp.quantity FROM service_products sp JOIN products p ON p.id=sp.product WHERE sp.service=? AND p.active=1', booking.service)) {
+    if (changeStock(product, -quantity, 'consumption', 0, { cost: product.cost * quantity, booking: booking.id }) < 0) shortages.push(product.name);
+  }
+  return { shortages };
+}
 function finishEmail(id) {
   run("UPDATE booking_emails SET finished=1,body='' WHERE id=?", id);
 }
@@ -224,18 +316,33 @@ async function sendBookingEmail(id) {
     run('UPDATE booking_emails SET firstAttempt=COALESCE(firstAttempt,?),nextAttempt=? WHERE id=?', time, time + 60000, id);
     return current;
   });
-  if (!job) return;
+  if (job) await postMail(job, () => finishEmail(id));
+}
+async function postMail(job, finish) {
   try {
     const result = await fetch('https://api.resend.com/emails', {
       method:'POST', signal:AbortSignal.timeout(10000),
-      headers:{ Authorization:`Bearer ${mailKey}`, 'Content-Type':'application/json', 'Idempotency-Key':id },
+      headers:{ Authorization:`Bearer ${mailKey}`, 'Content-Type':'application/json', 'Idempotency-Key':job.id },
       body:JSON.stringify({ from:mailFrom, to:[job.recipient], subject:job.subject, text:job.body })
     });
     if (!result.ok) throw new Error(`HTTP ${result.status}`);
-    finishEmail(id);
+    finish();
   } catch (error) {
-    console.error('Broneeringu e-kirja saatmine ebaõnnestus:', error.message);
+    console.error('E-kirja saatmine ebaõnnestus:', error.message);
   }
+}
+async function sendOutbox() {
+  const now = Date.now();
+  const finish = id => run("UPDATE outbox SET finished=1,body='' WHERE id=?", id);
+  for (const job of all('SELECT * FROM outbox WHERE finished=0 AND nextAttempt<=? LIMIT 20', now)) {
+    if (job.firstAttempt !== null && now - job.firstAttempt >= 23 * 60 * 60 * 1000) { finish(job.id); continue; }
+    run('UPDATE outbox SET firstAttempt=COALESCE(firstAttempt,?),nextAttempt=? WHERE id=?', now, now + 60000, job.id);
+    await postMail(job, () => finish(job.id));
+  }
+}
+function addPayment(booking, cents, method) {
+  requireValue(['cash', 'card', 'transfer', 'other'].includes(method), 'Vali makseviis.');
+  run('INSERT INTO payments(booking,cents,method,day) VALUES (?,?,?,?)', booking.id, cents, method, today());
 }
 function bookingChanges(business, user, body, guestToken) {
   const booking = owned('bookings', business, body.id);
@@ -244,21 +351,43 @@ function bookingChanges(business, user, body, guestToken) {
   requireValue(booking.status === 'confirmed', 'Broneering on juba tühistatud.', 409);
   if (body.action === 'paid') {
     requireValue(user.role !== 'client', 'Juurdepääs puudub.', 403);
+    // Tasutuks märkimine lisab puuduoleva summa maksena, tasumata märkimine eemaldab kõik maksed.
+    const received = one('SELECT COALESCE(SUM(cents),0) AS total FROM payments WHERE booking=?', booking.id).total;
+    if (body.paid !== true) run('DELETE FROM payments WHERE booking=?', booking.id);
+    else if (received < booking.cents) addPayment(booking, booking.cents - received, body.method ?? 'other');
     run('UPDATE bookings SET paid=? WHERE id=?', body.paid === true ? 1 : 0, booking.id);
     return;
   }
+  if (body.action === 'payment') {
+    requireValue(user.role !== 'client', 'Juurdepääs puudub.', 403);
+    const received = one('SELECT COALESCE(SUM(cents),0) AS total FROM payments WHERE booking=?', booking.id).total;
+    const amount = integer(body.cents, 1, 10000000);
+    requireValue(received + amount <= booking.cents, 'Makse on suurem kui tasumata summa.', 409);
+    addPayment(booking, amount, body.method);
+    run('UPDATE bookings SET paid=? WHERE id=?', Number(received + amount >= booking.cents), booking.id);
+    return;
+  }
+  if (body.action === 'visit') {
+    requireValue(user.role !== 'client', 'Juurdepääs puudub.', 403);
+    return setVisit(booking, body.visit);
+  }
+  requireValue(!booking.visit, 'Toimunud või mitteilmumisega külastust ei saa muuta.', 409);
   requireValue(!booking.paid, 'Enne tasutud broneeringu muutmist vaata makse staatus üle.', 409);
   if (user.role === 'client') requireValue(canChangeAsClient(booking), 'Broneeringut saab muuta või tühistada vähemalt 24 tundi enne selle algust.', 409);
   if (body.action === 'cancel') {
+    requireValue(!one('SELECT id FROM payments WHERE booking=?', booking.id), user.role === 'client'
+      ? 'Broneeringul on ettemaks. Tühistamiseks võta ühendust ettevõttega.' : 'Broneeringul on registreeritud makse. Lahenda enne tagasimakse ja märgi broneering tasumata.', 409);
     run("UPDATE bookings SET status='cancelled' WHERE id=?", booking.id);
     run('DELETE FROM booking_emails WHERE booking=?', booking.id);
+    sendCancellation(booking, user.role === 'client');
     return;
   }
   requireValue(body.action === 'move', 'Tundmatu toiming.');
   const available = slots(business, booking.service, booking.employee, body.day, booking.id, user.role !== 'client');
   requireValue(available.includes(body.start), 'See aeg pole vaba.', 409);
   const duration = booking.end - booking.start;
-  run('UPDATE bookings SET day=?,start=?,end=? WHERE id=?', body.day, body.start, body.start + duration, booking.id);
+  const room = roomFinder(business, booking.service, body.day, booking.id)(body.start, body.start + duration) ?? null;
+  run('UPDATE bookings SET day=?,start=?,end=?,room=? WHERE id=?', body.day, body.start, body.start + duration, room, booking.id);
   run('DELETE FROM booking_emails WHERE booking=?', booking.id);
   scheduleBookingEmails(booking.id, { updated: true, guestToken });
 }
@@ -282,7 +411,8 @@ const guestAttempts = new Map();
 function limitRequests(req, attempts, max) {
   const now = Date.now();
   for (const [key, entry] of attempts) if (entry.until <= now) attempts.delete(key);
-  const key = req.socket.remoteAddress;
+  // Pöördpuhverserveri taga on kliendi aadress päise viimane kirje, mille lisas meie enda puhverserver.
+  const key = config.trustProxy && req.headers['x-forwarded-for']?.split(',').at(-1).trim() || req.socket.remoteAddress;
   const entry = attempts.get(key) || { count: 0, until: now + 600000 };
   requireValue(entry.count < max, 'Liiga palju katseid. Proovi mõne minuti pärast.', 429);
   entry.count++;
@@ -294,7 +424,8 @@ async function api(req, res, url) {
   const route = url.pathname;
   const token = (req.headers.cookie || '').match(/(?:^|; )ajora=([a-f0-9]{64})(?:;|$)/)?.[1];
   const session = token && one(`SELECT u.* FROM sessions s JOIN users u ON u.id=s.user
-    WHERE s.token=? AND s.expires>?`, tokenHash(token), Date.now());
+    LEFT JOIN employees e ON e.id=u.employee
+    WHERE s.token=? AND s.expires>? AND (u.role<>'staff' OR e.active=1)`, tokenHash(token), Date.now());
   const post = req.method === 'POST';
   requireValue(post || req.method === 'GET', 'Meetod ei ole toetatud.', 405);
   if (post) requireValue(req.headers['content-type']?.split(';')[0] === 'application/json', 'Vajalik on JSON-päring.', 415);
@@ -308,21 +439,23 @@ async function api(req, res, url) {
     limitRequests(req, authAttempts, 30);
     const email = emailAddress(body.email);
     requireValue(!config.production || route !== '/api/company' || email !== demoOwnerEmail, 'Kasuta omaniku tegelikku e-posti aadressi.');
-    const password = label(body.password, 128);
-    requireValue(password.length >= 10, 'Parool peab olema vähemalt 10 märki.');
+    requireValue(route !== '/api/company' || config.openSignup, 'Uute ettevõtete lisamine on selles serveris suletud.', 403);
+    const password = newPassword(body.password);
     const slug = label(body.slug, 64);
     requireValue(/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug), 'Kasuta ettevõtte aadressis väiketähti, numbreid ja sidekriipse.');
     const user = transaction(() => {
       let business = one('SELECT * FROM businesses WHERE slug=?', slug);
       if (route === '/api/company') {
         requireValue(!business, 'See ettevõtte aadress on juba kasutusel.', 409);
-        const id = run('INSERT INTO businesses(slug,name) VALUES (?,?)', slug, label(body.name)).lastInsertRowid;
+        const id = run('INSERT INTO businesses(slug,name,closeOnHolidays) VALUES (?,?,1)', slug, label(body.name)).lastInsertRowid;
         business = { id };
       }
       requireValue(business, 'Ettevõtet ei leitud.', 404);
       const existing = one('SELECT * FROM users WHERE business=? AND email=?', business.id, email);
       if (route === '/api/login') {
         requireValue(existing && passwordMatches(password, existing.password), 'E-post või parool on vale.', 401);
+        requireValue(existing.role !== 'staff' || one('SELECT active FROM employees WHERE id=?', existing.employee)?.active,
+          'Sinu töötajakonto on suletud. Pöördu ettevõtte omaniku poole.', 403);
         return existing.id;
       }
       requireValue(!existing, 'See e-post on ettevõttes juba kasutusel.', 409);
@@ -338,14 +471,31 @@ async function api(req, res, url) {
     return { slug };
   }
 
-  const slug = url.searchParams.get('company') || 'stuudio-b';
+  if (post && route === '/api/reset-password') {
+    limitRequests(req, authAttempts, 30);
+    requireValue(typeof body.token === 'string' && /^[a-f0-9]{64}$/.test(body.token), 'Link ei kehti.', 404);
+    return transaction(() => {
+      const reset = one('SELECT user FROM password_resets WHERE tokenHash=? AND expires>?', tokenHash(body.token), Date.now());
+      requireValue(reset, 'Link on aegunud või juba kasutatud. Küsi uus link.', 404);
+      run('UPDATE users SET password=? WHERE id=?', passwordHash(newPassword(body.password)), reset.user);
+      run('DELETE FROM password_resets WHERE user=?', reset.user);
+      run('DELETE FROM sessions WHERE user=?', reset.user);
+      return {};
+    });
+  }
+
+  // Ilma ettevõtte tunnuseta avaleht näitab serveri ainsat ettevõtet.
+  const known = all('SELECT slug FROM businesses LIMIT 2');
+  const slug = url.searchParams.get('company') || (known.length === 1 ? known[0].slug : 'stuudio-b');
   const business = one('SELECT * FROM businesses WHERE slug=?', slug);
   const user = session && session.business === business?.id ? session : null;
   if (!post && route === '/api/catalog') {
-    if (!business) return { business: null, today: today() };
+    if (!business) return { business: null, today: today(), signup: config.openSignup };
     return {
       business, today: today(), demo: config.demo && slug === 'stuudio-b',
+      signup: config.openSignup, passwordEmail: Boolean(mailEnabled && publicUrl),
       user: user && { role: user.role, email: user.email, employee: user.employee },
+      lowStock: user?.role === 'owner' ? one('SELECT COUNT(*) AS total FROM products WHERE business=? AND active=1 AND stock<minimum', business.id).total : 0,
       services: all('SELECT * FROM services WHERE business=? AND active=1 ORDER BY id', business.id),
       employees: all(`SELECT id,name,minNoticeHours,allowSameDay,maxAdvanceDays FROM employees WHERE business=? AND active=1 ORDER BY id`, business.id),
       assignments: all('SELECT a.* FROM assignments a JOIN employees e ON e.id=a.employee WHERE e.business=?', business.id)
@@ -353,14 +503,24 @@ async function api(req, res, url) {
   }
   requireValue(business, 'Ettevõtet ei leitud.', 404);
   const id = business.id;
+  if (post && route === '/api/forgot-password') {
+    limitRequests(req, authAttempts, 30);
+    requireValue(mailEnabled && publicUrl, 'Parooli taastamiseks pöördu ettevõtte poole.', 409);
+    const email = emailAddress(body.email);
+    // Vastus on alati sama, et selle kaudu ei saaks kontrollida, kellel on konto.
+    transaction(() => {
+      const account = one("SELECT id FROM users WHERE business=? AND email=? AND deleted=0 AND password<>'!'", id, email);
+      if (account) enqueueMail(email, 'Parooli lähtestamine', `${business.name}\n\nUue parooli saad määrata siin. Link kehtib ühe tunni:\n${new URL(resetLink(account.id, slug, 1), publicUrl)}\n\nKui sina seda ei soovinud, jäta kiri tähelepanuta.`);
+    });
+    return {};
+  }
   if (post && route === '/api/guest-book') {
     limitRequests(req, guestAttempts, 10);
     return transaction(() => {
       const service = owned('services', id, body.service);
       requireValue(slots(id, service.id, body.employee, body.day).includes(body.start), 'See aeg pole vaba.', 409);
       const client = createGuest(id, body.contact, true);
-      const booking = run('INSERT INTO bookings(business,employee,service,client,day,start,end,cents) VALUES (?,?,?,?,?,?,?,?)',
-        id, body.employee, service.id, client, body.day, body.start, body.start + service.minutes, service.cents).lastInsertRowid;
+      const booking = insertBooking(id, service, body.employee, client, body.day, body.start);
       const token = newGuestLink(booking);
       scheduleBookingEmails(booking, { guestToken: token });
       return { link: guestPath(slug, token) };
@@ -406,6 +566,24 @@ async function api(req, res, url) {
     return slots(id, service, employee, url.searchParams.get('day'), bookingId || 0, managed);
   }
   requireValue(user, 'Logi jätkamiseks sisse.', 401);
+  if (post && route === '/api/password') {
+    limitRequests(req, authAttempts, 30);
+    requireValue(passwordMatches(label(body.current, 128), user.password), 'Praegune parool on vale.', 403);
+    const password = newPassword(body.password);
+    return transaction(() => {
+      run('UPDATE users SET password=? WHERE id=?', passwordHash(password), user.id);
+      run('DELETE FROM password_resets WHERE user=?', user.id);
+      run('DELETE FROM sessions WHERE user=? AND token<>?', user.id, tokenHash(token));
+      return {};
+    });
+  }
+  if (!post && route === '/api/my-data') {
+    requireValue(user.role === 'client', 'Juurdepääs puudub.', 403);
+    return { ettevote: business.name, epost: user.email,
+      andmed: one('SELECT firstName,lastName,phone,birthDate FROM client_profiles WHERE user=?', user.id) ?? null,
+      broneeringud: all(bookingQuery + ' WHERE b.client=? ORDER BY b.day,b.start', user.id).map(({ day, start, end, serviceName, employeeName, cents, paidCents, status, visit }) =>
+        ({ day, start: clockTime(start), end: clockTime(end), serviceName, employeeName, cents, paidCents, status, visit })) };
+  }
   if (route === '/api/calendar-settings') {
     requireValue(user.role !== 'client', 'Juurdepääs puudub.', 403);
     if (!post) {
@@ -413,11 +591,53 @@ async function api(req, res, url) {
       const args = staffFilter ? [id, user.employee] : [id];
       const currentDay = today();
       return { today: currentDay, employees: all(`SELECT * FROM employees WHERE business=?${staffFilter} ORDER BY name`, ...args)
-        .map(employee => ({ ...employee, openings: all('SELECT id,start,end FROM same_day_openings WHERE employee=? AND day=? ORDER BY start', employee.id, currentDay) })) };
+        .map(employee => ({ ...employee, openings: all('SELECT id,start,end FROM same_day_openings WHERE employee=? AND day=? ORDER BY start', employee.id, currentDay),
+          workdays: all('SELECT weekday FROM hours WHERE employee=? ORDER BY (weekday+6)%7', employee.id).map(row => row.weekday),
+          breaks: all('SELECT weekday,start,end FROM breaks WHERE employee=? ORDER BY (weekday+6)%7', employee.id),
+          timeOff: all('SELECT id,firstDay,lastDay FROM time_off WHERE employee=? AND lastDay>=? ORDER BY firstDay', employee.id, currentDay) })),
+        closures: all('SELECT id,firstDay,lastDay FROM time_off WHERE business=? AND employee IS NULL AND lastDay>=? ORDER BY firstDay', id, currentDay),
+        closeOnHolidays: Boolean(business.closeOnHolidays) };
     }
-    requireValue(canManageEmployee(user, body.employee), 'Juurdepääs puudub.', 403);
+    // employee: null tähendab kogu ettevõtet ja seda saab muuta ainult omanik.
+    const wholeBusiness = body.employee === null;
+    requireValue(wholeBusiness ? user.role === 'owner' : canManageEmployee(user, body.employee), 'Juurdepääs puudub.', 403);
     return transaction(() => {
+      if (body.action === 'time-off') {
+        const employee = wholeBusiness ? null : owned('employees', id, body.employee).id;
+        const firstDay = date(body.firstDay);
+        const lastDay = date(body.lastDay);
+        requireValue(lastDay >= firstDay, 'Viimane päev ei saa olla enne esimest päeva.');
+        requireValue(lastDay >= today(), 'Vali tänane või tulevane ajavahemik.');
+        requireValue((Date.parse(lastDay) - Date.parse(firstDay)) / DAY_MS <= 366, 'Ühe korraga saab märkida kuni aasta.');
+        run('INSERT INTO time_off(business,employee,firstDay,lastDay) VALUES (?,?,?,?)', id, employee, firstDay, lastDay);
+        // Olemasolevaid aegu ei tühistata vaikimisi, vaid öeldakse, mitu neist vajab lahendamist.
+        return { conflicts: one(`SELECT COUNT(*) AS total FROM bookings WHERE business=? AND (? IS NULL OR employee=?)
+          AND status='confirmed' AND day BETWEEN ? AND ? AND day>=?`, id, employee, employee, firstDay, lastDay, today()).total };
+      }
+      if (body.action === 'remove-time-off') {
+        const removed = run('DELETE FROM time_off WHERE id=? AND business=? AND employee IS ?', integer(body.timeOff, 1, Number.MAX_SAFE_INTEGER), id, body.employee);
+        requireValue(removed.changes, 'Puhkust ei leitud.', 404);
+        return {};
+      }
+      if (wholeBusiness) {
+        requireValue(body.action === 'holidays', 'Tundmatu toiming.');
+        requireValue(typeof body.closeOnHolidays === 'boolean', 'Vali riigipühade seade.');
+        run('UPDATE businesses SET closeOnHolidays=? WHERE id=?', Number(body.closeOnHolidays), id);
+        return {};
+      }
       const employee = owned('employees', id, body.employee);
+      if (body.action === 'break') {
+        const start = integer(body.start, 0, 1439);
+        const end = integer(body.end, start + 1, 1440);
+        requireValue(Array.isArray(body.weekdays) && body.weekdays.length > 0 && body.weekdays.length <= 7, 'Vali nädalapäev.');
+        for (const weekday of body.weekdays) run(`INSERT INTO breaks(employee,weekday,start,end) VALUES (?,?,?,?)
+          ON CONFLICT(employee,weekday) DO UPDATE SET start=excluded.start,end=excluded.end`, employee.id, integer(weekday, 0, 6), start, end);
+        return {};
+      }
+      if (body.action === 'remove-break') {
+        requireValue(run('DELETE FROM breaks WHERE employee=? AND weekday=?', employee.id, integer(body.weekday, 0, 6)).changes, 'Pausi ei leitud.', 404);
+        return {};
+      }
       if (body.action === 'notification') {
         run('UPDATE employees SET notificationEmail=? WHERE id=?', optionalEmail(body.email), employee.id);
         return {};
@@ -470,7 +690,7 @@ async function api(req, res, url) {
     requireValue(user.role !== 'client', 'Juurdepääs puudub.', 403);
     return all(`SELECT u.id, COALESCE(p.firstName || ' ' || p.lastName, u.email) AS name, p.phone
       FROM users u LEFT JOIN client_profiles p ON p.user=u.id
-      WHERE u.business=? AND u.role='client' ORDER BY name`, id);
+      WHERE u.business=? AND u.role='client' AND u.deleted=0 ORDER BY name`, id);
   }
   if (!post && route === '/api/bookings') {
     const condition = { owner: '', staff: ' AND b.employee=?', client: ' AND b.client=?' }[user.role];
@@ -501,20 +721,25 @@ async function api(req, res, url) {
       for (let index = 0; index < repeats; index++) {
         const day = new Date(firstDay.getTime() + index * 604800000).toISOString().slice(0, 10);
         requireValue(slots(id, service.id, body.employee, day, 0, managed).includes(body.start), `Aeg pole vaba (${dateLabel(day)}).`, 409);
-        const booking = run('INSERT INTO bookings(business,employee,service,client,day,start,end,cents) VALUES (?,?,?,?,?,?,?,?)',
-          id, body.employee, service.id, client, day, body.start, body.start + service.minutes, service.cents).lastInsertRowid;
+        const booking = insertBooking(id, service, body.employee, client, day, body.start);
         scheduleBookingEmails(booking);
       }
       return { count: repeats };
     });
   }
-  if (post && route === '/api/booking-action') return transaction(() => { bookingChanges(id, user, body); return {}; });
+  if (post && route === '/api/booking-action') return transaction(() => bookingChanges(id, user, body) ?? {});
   requireValue(user.role === 'owner', 'Juurdepääs puudub.', 403);
   if (!post && route === '/api/manage') return {
     services: all('SELECT * FROM services WHERE business=? ORDER BY id', id),
     employees: all('SELECT * FROM employees WHERE business=? ORDER BY id', id),
     hours: all('SELECT h.* FROM hours h JOIN employees e ON e.id=h.employee WHERE e.business=? ORDER BY h.employee,(h.weekday+6)%7', id),
-    products: all('SELECT * FROM products WHERE business=? ORDER BY name', id),
+    products: all('SELECT p.*,s.name AS supplierName FROM products p LEFT JOIN suppliers s ON s.id=p.supplierId WHERE p.business=? ORDER BY p.active DESC,p.name', id),
+    suppliers: all('SELECT * FROM suppliers WHERE business=? ORDER BY name', id),
+    serviceProducts: all('SELECT sp.* FROM service_products sp JOIN services s ON s.id=sp.service WHERE s.business=?', id),
+    rooms: all('SELECT * FROM rooms WHERE business=? ORDER BY name', id),
+    serviceRooms: all('SELECT sr.* FROM service_rooms sr JOIN rooms r ON r.id=sr.room WHERE r.business=?', id),
+    payments: all('SELECT p.* FROM payments p JOIN bookings b ON b.id=p.booking WHERE b.business=? ORDER BY p.day', id),
+    accounts: all("SELECT id,email,employee FROM users WHERE business=? AND role='staff' ORDER BY email", id),
     movements: all('SELECT m.*,p.name FROM movements m JOIN products p ON p.id=m.product WHERE p.business=? ORDER BY m.id DESC', id),
     expenses: all('SELECT * FROM expenses WHERE business=? ORDER BY day DESC', id),
     clients: all(`SELECT u.id,CASE WHEN g.user IS NULL THEN u.email ELSE g.email END AS email,
@@ -524,24 +749,27 @@ async function api(req, res, url) {
       LEFT JOIN guest_clients g ON g.user=u.id
       LEFT JOIN regular_clients r ON r.user=u.id
       LEFT JOIN bookings b ON b.client=u.id AND b.status='confirmed'
-      WHERE u.business=? AND u.role='client' GROUP BY u.id ORDER BY u.email`, id)
+      WHERE u.business=? AND u.role='client' AND u.deleted=0 GROUP BY u.id ORDER BY u.email`, id)
   };
   requireValue(post, 'Lehte ei leitud.', 404);
   return transaction(() => {
     switch (route) {
       case '/api/business-address': {
         const address = body.address === '' ? '' : label(body.address, 250);
-        run('UPDATE businesses SET address=? WHERE id=?', address, id);
+        run('UPDATE businesses SET address=?,phone=?,email=?,privacy=? WHERE id=?', address,
+          body.phone === undefined ? business.phone : body.phone ? phoneNumber(body.phone) : '',
+          body.email === undefined ? business.email : optionalEmail(body.email) ?? '',
+          body.privacy === undefined ? business.privacy : optionalText(body.privacy, 5000), id);
         break;
       }
       case '/api/edit-client': {
         const client = owned('users', id, body.id);
-        requireValue(client.role === 'client', 'Vali kliendikonto.');
+        requireValue(client.role === 'client' && !client.deleted, 'Vali kliendikonto.');
         const guest = one('SELECT email FROM guest_clients WHERE user=?', client.id);
         const email = guest ? optionalEmail(body.email) : emailAddress(body.email);
         if (!guest) requireValue(!one('SELECT id FROM users WHERE business=? AND email=? AND id<>?', id, email, client.id),
           'See e-post on ettevõttes juba kasutusel.', 409);
-        saveClientProfile(client.id, body, Boolean(guest));
+        saveClientProfile(client.id, body);
         if (guest) run('UPDATE guest_clients SET email=? WHERE user=?', email, client.id);
         else run('UPDATE users SET email=? WHERE id=?', email, client.id);
         const previousEmail = guest ? guest.email : client.email;
@@ -564,32 +792,83 @@ async function api(req, res, url) {
       }
       case '/api/regular-client': {
         const client = owned('users', id, body.id);
-        requireValue(client.role === 'client', 'Vali kliendikonto.');
+        requireValue(client.role === 'client' && !client.deleted, 'Vali kliendikonto.');
         requireValue(typeof body.regular === 'boolean', 'Vali püsikliendi staatus.');
         if (body.regular) run('INSERT OR IGNORE INTO regular_clients VALUES (?)', client.id);
         else run('DELETE FROM regular_clients WHERE user=?', client.id);
         break;
       }
+      case '/api/reset-link': {
+        const account = owned('users', id, body.user);
+        requireValue(account.role !== 'owner' && !account.deleted && account.password !== '!', 'Sellele kontole ei saa linki luua.', 409);
+        return { link: resetLink(account.id, slug, 24) };
+      }
+      case '/api/delete-client': {
+        const client = owned('users', id, body.id);
+        requireValue(client.role === 'client' && !client.deleted, 'Vali kliendikonto.');
+        requireValue(!one("SELECT id FROM bookings WHERE client=? AND status='confirmed' AND visit IS NULL AND day>=?", client.id, today()),
+          'Kliendil on tulevasi broneeringuid. Tühista need enne.', 409);
+        // Broneeringu ja makse kirjed jäävad arvestuse jaoks alles, isikuandmed kustutatakse.
+        run("UPDATE users SET email=?,password='!',deleted=1 WHERE id=?", randomBytes(24).toString('hex') + '@deleted.invalid', client.id);
+        run("UPDATE client_profiles SET firstName='Kustutatud',lastName='klient',phone='',birthDate='' WHERE user=?", client.id);
+        const contactEmail = one('SELECT email FROM guest_clients WHERE user=?', client.id)?.email ?? client.email;
+        run('INSERT INTO guest_clients VALUES (?,NULL) ON CONFLICT(user) DO UPDATE SET email=NULL', client.id);
+        for (const table of ['regular_clients', 'sessions', 'password_resets']) run(`DELETE FROM ${table} WHERE user=?`, client.id);
+        for (const table of ['booking_emails', 'guest_booking_links']) run(`DELETE FROM ${table} WHERE booking IN (SELECT id FROM bookings WHERE client=?)`, client.id);
+        run('DELETE FROM outbox WHERE recipient=?', contactEmail);
+        break;
+      }
+      case '/api/room': {
+        const values = [label(body.name), body.active === false ? 0 : 1];
+        if (body.id) {
+          owned('rooms', id, body.id);
+          run('UPDATE rooms SET name=?,active=? WHERE id=?', ...values, body.id);
+        } else run('INSERT INTO rooms(name,active,business) VALUES (?,?,?)', ...values, id);
+        break;
+      }
+      case '/api/supplier': {
+        const values = [label(body.name), optionalText(body.contact, 100), optionalEmail(body.email), body.phone ? phoneNumber(body.phone) : ''];
+        requireValue(!one('SELECT id FROM suppliers WHERE business=? AND name=? AND id<>?', id, values[0], body.id ?? 0), 'Selle nimega tarnija on juba olemas.', 409);
+        if (body.id) {
+          owned('suppliers', id, body.id);
+          run('UPDATE suppliers SET name=?,contact=?,email=?,phone=? WHERE id=?', ...values, body.id);
+        } else run('INSERT INTO suppliers(name,contact,email,phone,business) VALUES (?,?,?,?,?)', ...values, id);
+        break;
+      }
+      case '/api/service-product': {
+        const service = owned('services', id, body.service);
+        const product = owned('products', id, body.product);
+        const quantity = integer(body.quantity, 0, 1000);
+        if (quantity) run('INSERT INTO service_products VALUES (?,?,?) ON CONFLICT(service,product) DO UPDATE SET quantity=excluded.quantity', service.id, product.id, quantity);
+        else run('DELETE FROM service_products WHERE service=? AND product=?', service.id, product.id);
+        break;
+      }
       case '/api/service': {
         const values = [label(body.name), integer(body.minutes, 5, 720), integer(body.cents, 0, 10000000), body.active === false ? 0 : 1];
-        if (body.id) {
-          owned('services', id, body.id);
-          run('UPDATE services SET name=?,minutes=?,cents=?,active=? WHERE id=?', ...values, body.id);
-        } else run('INSERT INTO services(name,minutes,cents,active,business) VALUES (?,?,?,?,?)', ...values, id);
+        let service = body.id;
+        if (service) {
+          owned('services', id, service);
+          run('UPDATE services SET name=?,minutes=?,cents=?,active=? WHERE id=?', ...values, service);
+        } else service = run('INSERT INTO services(name,minutes,cents,active,business) VALUES (?,?,?,?,?)', ...values, id).lastInsertRowid;
+        if (body.rooms !== undefined) {
+          requireValue(Array.isArray(body.rooms), 'Vali ruumid.');
+          run('DELETE FROM service_rooms WHERE service=?', service);
+          for (const room of new Set(body.rooms)) run('INSERT INTO service_rooms VALUES (?,?)', service, owned('rooms', id, room).id);
+        }
         break;
       }
       case '/api/employee': {
         if (body.id) {
           owned('employees', id, body.id);
           run('UPDATE employees SET name=?,active=? WHERE id=?', label(body.name), body.active === false ? 0 : 1, body.id);
+          if (body.active === false) run("DELETE FROM sessions WHERE user IN (SELECT id FROM users WHERE role='staff' AND employee=?)", body.id);
         } else run('INSERT INTO employees(business,name) VALUES (?,?)', id, label(body.name));
         break;
       }
       case '/api/staff-account': {
         const employee = owned('employees', id, body.employee);
         const email = emailAddress(body.email);
-        const password = label(body.password, 128);
-        requireValue(password.length >= 10, 'Parool peab olema vähemalt 10 märki.');
+        const password = newPassword(body.password);
         requireValue(!one('SELECT id FROM users WHERE business=? AND email=?', id, email), 'E-post on juba kasutusel.', 409);
         run("INSERT INTO users(business,email,password,role,employee) VALUES (?,?,?,'staff',?)", id, email, passwordHash(password), employee.id);
         break;
@@ -612,19 +891,26 @@ async function api(req, res, url) {
         }
         break;
       }
-      case '/api/product':
-        run('INSERT INTO products(business,name,supplier,minimum,cost,price) VALUES (?,?,?,?,?,?)',
-          id, label(body.name), label(body.supplier), integer(body.minimum, 0, 1000000), integer(body.cost, 0, 10000000), integer(body.price, 0, 10000000));
+      case '/api/product': {
+        const supplier = body.supplier ? owned('suppliers', id, body.supplier) : null;
+        const values = [label(body.name), supplier?.name ?? '', supplier?.id ?? null, integer(body.minimum, 0, 1000000),
+          integer(body.cost, 0, 10000000), integer(body.price, 0, 10000000), body.active === false ? 0 : 1];
+        if (body.id) {
+          owned('products', id, body.id);
+          run('UPDATE products SET name=?,supplier=?,supplierId=?,minimum=?,cost=?,price=?,active=? WHERE id=?', ...values, body.id);
+          refreshLowStock(body.id);
+        } else run('INSERT INTO products(name,supplier,supplierId,minimum,cost,price,active,business) VALUES (?,?,?,?,?,?,?,?)', ...values, id);
         break;
+      }
       case '/api/movement': {
         const product = owned('products', id, body.product);
         requireValue(['purchase','sale','consumption','count'].includes(body.type), 'Vali laoliikumise tüüp.');
         const quantity = integer(body.quantity, body.type === 'count' ? 0 : 1, 1000000);
         const delta = { purchase: quantity, sale: -quantity, consumption: -quantity, count: quantity - product.stock }[body.type];
-        requireValue(product.stock + delta >= 0, 'Laos pole piisavalt ühikuid.', 409);
+        requireValue(product.active, 'Toode on arhiivis.', 409);
+        requireValue(delta >= 0 || body.type === 'count' || product.stock + delta >= 0, 'Laos pole piisavalt ühikuid.', 409);
         const cents = { purchase: product.cost * quantity, sale: product.price * quantity, consumption: 0, count: 0 }[body.type];
-        run('UPDATE products SET stock=stock+? WHERE id=?', delta, product.id);
-        run('INSERT INTO movements(product,type,quantity,cents,day) VALUES (?,?,?,?,?)', product.id, body.type, delta, cents, today());
+        changeStock(product, delta, body.type, cents, { cost: ['sale', 'consumption'].includes(body.type) ? product.cost * quantity : null });
         break;
       }
       case '/api/expense':
@@ -639,19 +925,20 @@ async function api(req, res, url) {
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']], ['/app.js', ['app.js', 'text/javascript']], ['/style.css', ['style.css', 'text/css']],
-  ['/date-format.js', ['date-format.js', 'text/javascript']], ['/date-picker.js', ['date-picker.js', 'text/javascript']]
+  ['/icon.svg', ['icon.svg', 'image/svg+xml']], ['/date-format.js', ['date-format.js', 'text/javascript']], ['/date-picker.js', ['date-picker.js', 'text/javascript']]
 ]);
 http.createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; form-action 'self'");
+  if (config.secure) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
   try {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname.startsWith('/api/')) {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.setHeader('Cache-Control', 'no-store');
       res.end(JSON.stringify(await api(req, res, url)));
-      if (req.method === 'POST' && emailWakeRoutes.has(url.pathname)) void deliverEmails();
+      if (req.method === 'POST') void deliverEmails();
     } else {
       const asset = assets.get(url.pathname);
       requireValue(asset && req.method === 'GET', 'Lehte ei leitud.', 404);
@@ -669,7 +956,6 @@ http.createServer(async (req, res) => {
   console.log(`AJORA töötab aadressil http://${host}:${this.address().port}`);
   if (demoPassword) console.log(`Kohaliku demo omaniku konto: ${demoOwnerEmail}\nÜhekordselt kuvatav demoparool: ${demoPassword}`);
 });
-const emailWakeRoutes = new Set(['/api/guest-book', '/api/guest-booking', '/api/bookings', '/api/booking-action', '/api/edit-client']);
 let sending = false;
 let wakeRequested = false;
 async function deliverEmails() {
@@ -681,6 +967,7 @@ async function deliverEmails() {
     while (wakeRequested) {
       wakeRequested = false;
       await sendBookingEmails();
+      await sendOutbox();
     }
   } catch (error) { console.error('E-kirjade järjekorra viga:', error.message); }
   finally { sending = false; }

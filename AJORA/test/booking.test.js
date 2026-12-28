@@ -73,6 +73,7 @@ test('migrates existing bookings and exercises the guest and account booking API
       if (url !== 'https://api.resend.com/emails') throw new Error('Unexpected external request');
       const key = options.headers['Idempotency-Key'];
       const record = observer.prepare('SELECT m.kind,m.booking,b.status FROM booking_emails m JOIN bookings b ON b.id=m.booking WHERE m.id=?').get(key);
+      if (!record && observer.prepare('SELECT id FROM outbox WHERE id=?').get(key)) return { ok: true };
       if (!record || record.status !== 'confirmed') throw new Error('Email was started before booking commit');
       const payload = JSON.parse(options.body);
       const firstAcceptance = !acceptedKeys.has(key);
@@ -112,7 +113,7 @@ test('migrates existing bookings and exercises the guest and account booking API
     });
     return { status: response.status, data: await response.json(), cookie: response.headers.get('set-cookie')?.split(';')[0] };
   };
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
   assert.equal(db.prepare('SELECT cents FROM bookings WHERE id=1').get().cents, 1500);
   assert.equal(db.prepare("SELECT dueAt FROM booking_emails WHERE id='legacy'").get().dueAt, Date.parse('2027-03-27T08:00:00Z'));
   const staffSession = `ajora=${staffToken}`;

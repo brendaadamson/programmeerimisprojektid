@@ -4,7 +4,7 @@ import { dateValue, setDateValue, setDateBounds, mountDates } from './date-picke
 const view = document.querySelector('#view');
 const nav = document.querySelector('#nav');
 const status = document.querySelector('#status');
-const slug = new URLSearchParams(location.search).get('company') || 'stuudio-b';
+let slug = new URLSearchParams(location.search).get('company') || '';
 let catalog;
 let currentPage;
 let renderVersion = 0;
@@ -12,6 +12,8 @@ const calendarSelection = { mode: 'day', day: '' };
 const weekdays = ['Pühapäev','Esmaspäev','Teisipäev','Kolmapäev','Neljapäev','Reede','Laupäev'];
 const calendarWeekdays = [...weekdays.slice(1), weekdays[0]];
 const calendarDayInitials = 'ETKNRLP';
+const methodNames = { card: 'Kaart', cash: 'Sularaha', transfer: 'Ülekanne', other: 'Muu' };
+const visitNames = { done: 'Toimunud', noshow: 'Klient ei ilmunud' };
 const movementNames = { purchase: 'Ost', sale: 'Müük', consumption: 'Teenuse kulu', count: 'Inventuur' };
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[char]);
 const money = cents => new Intl.NumberFormat('et-EE', { style: 'currency', currency: 'EUR' }).format(cents / 100);
@@ -28,6 +30,7 @@ function dateField(name, title, { min = '', max = '', value = '', required = tru
 }
 const options = (items, selected) => items.map(([id, name]) => `<option value="${escape(id)}"${String(id) === String(selected) ? ' selected' : ''}>${escape(name)}</option>`).join('');
 const field = (name, title, type = 'text', attrs = '') => `<label>${title}<input name="${name}" type="${type}" required ${attrs}></label>`;
+const optionalField = (name, title, type = 'text', attrs = '') => `<label>${title}<input name="${name}" type="${type}" ${attrs}></label>`;
 const select = (name, title, items, selected) => `<label>${title}<select name="${name}" required>${options(items, selected)}</select></label>`;
 const checkbox = (name, title, checked = false) => `<label class="check"><input name="${name}" type="checkbox" ${checked ? 'checked' : ''}>${title}</label>`;
 const button = (text, css = '') => `<button type="submit" class="${css}">${text}</button>`;
@@ -38,7 +41,7 @@ const card = (title, contents) => `<section class="card"><h2>${title}</h2>${cont
 const form = (id, fields, action) => `<form id="${id}" class="stack">${fields}${button(action)}</form>`;
 
 async function api(path, body, query = {}) {
-  const params = new URLSearchParams({ company: slug, ...query });
+  const params = new URLSearchParams({ ...(slug ? { company: slug } : {}), ...query });
   const result = await fetch('/api/' + path + '?' + params, body ? {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
   } : undefined);
@@ -75,7 +78,7 @@ async function refresh(path, body, text) {
 function clientProfileFields(profile = {}, canChangeEmail = false) {
   const value = name => `value="${escape(profile[name])}"`;
   const emailAttrs = `autocomplete="email" maxlength="254" ${value('email')}`;
-  const birth = dateField('birthDate', 'Sünnikuupäev', { autocomplete: 'bday', min: '0001-01-01', max: catalog.today, value: profile.birthDate, required: !profile.guest });
+  const birth = dateField('birthDate', 'Sünnikuupäev, soovi korral', { autocomplete: 'bday', min: '0001-01-01', max: catalog.today, value: profile.birthDate, required: false });
   return field('firstName', 'Eesnimi', 'text', `autocomplete="given-name" maxlength="100" ${value('firstName')}`) +
     field('lastName', 'Perekonnanimi', 'text', `autocomplete="family-name" maxlength="100" ${value('lastName')}`) +
     (profile.guest ? `<label>E-post teavitusteks<input name="email" type="email" ${emailAttrs}></label>`
@@ -83,11 +86,72 @@ function clientProfileFields(profile = {}, canChangeEmail = false) {
     field('phone', 'Telefoninumber', 'tel', `autocomplete="tel" maxlength="32" ${value('phone')}`) + birth;
 }
 
+function download(name, content, type) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([content], { type }));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+const newPasswordField = (title = 'Uus parool (vähemalt 10 märki)') => field('password', title, 'password', 'minlength="10" maxlength="128" autocomplete="new-password"');
+const passwordCard = () => card('Muuda parooli', form('password-form',
+  field('current', 'Praegune parool', 'password', 'autocomplete="current-password"') + newPasswordField(), 'Salvesta uus parool') +
+  '<p class="muted">Teistes seadmetes logitakse sind välja.</p>');
+function wirePassword() {
+  wire('password-form', async (values, element) => {
+    await api('password', values);
+    element.reset();
+    message('Parool on muudetud.');
+  });
+}
+function accountSettingsPage() {
+  view.innerHTML = intro('Konto', 'Minu konto', escape(catalog.user.email)) + passwordCard();
+  wirePassword();
+}
+function resetPage(token) {
+  view.innerHTML = intro('Konto', 'Uus parool') + card('Määra uus parool', form('reset-form', newPasswordField(), 'Salvesta parool'));
+  wire('reset-form', async ({ password }) => {
+    await api('reset-password', { token, password });
+    history.replaceState(null, '', '/?company=' + encodeURIComponent(slug) + '#account');
+    catalog = await api('catalog');
+    await show('account', 'Parool on salvestatud. Logi uue parooliga sisse.');
+  });
+}
+function forgotPage() {
+  view.innerHTML = intro('Konto', 'Unustasid parooli?') + (catalog.passwordEmail
+    ? card('Saada taastamise link', form('forgot-form', field('email', 'E-post', 'email', 'autocomplete="email"'), 'Saada link'))
+    : card('Parooli taastamine', `<p>Võta ühendust ettevõttega. Nad saavad sulle saata lingi uue parooli määramiseks.</p>${contactLines()}`));
+  if (catalog.passwordEmail) wire('forgot-form', async values => {
+    await api('forgot-password', values);
+    message('Kui sellel aadressil on konto, saatsime sinna lingi. See kehtib ühe tunni.');
+  });
+}
+function contactLines() {
+  const { address, phone, email } = catalog.business;
+  return [address && escape(address), phone && `<a href="tel:${escape(phone.replace(/[^+\d]/g, ''))}">${escape(phone)}</a>`,
+    email && `<a href="mailto:${escape(email)}">${escape(email)}</a>`].filter(Boolean).map(line => `<p>${line}</p>`).join('');
+}
+function privacyPage() {
+  const { name, privacy } = catalog.business;
+  view.innerHTML = intro('Andmekaitse', 'Sinu andmed', escape(name)) + `<div class="grid">${card('Milliseid andmeid kogutakse',
+    `<p>Broneerimiseks salvestatakse sinu nimi, e-post, telefon ja broneeringud. Sünnikuupäeva lisamine on vabatahtlik.</p>
+    <p>Andmeid näevad ettevõtte omanik ja töötajad. Broneeringu teated saadetakse sinu e-postile.</p>
+    <p>AJORA kasutab ühte küpsist, mis hoiab sind sisse logituna. Jälgimisküpsiseid ei ole.</p>`)}
+    ${card('Kontakt ja lisainfo', (privacy ? `<p class="preserve-lines">${escape(privacy)}</p>` : '') + (contactLines() || '<p>Küsimuste korral pöördu ettevõtte poole.</p>'))}</div>`;
+}
+
 async function clientProfilePage(version) {
   const profile = await api('client-profile');
   if (version !== renderVersion) return;
   view.innerHTML = intro('Konto', 'Minu andmed') +
-    card('Kliendiandmed', form('client-profile', clientProfileFields(profile), 'Salvesta andmed'));
+    `<div class="grid">${card('Kliendiandmed', form('client-profile', clientProfileFields(profile), 'Salvesta andmed'))}
+    <div>${passwordCard()}${card('Minu andmete koopia', `<p>Laadi alla kõik andmed, mida ${escape(catalog.business.name)} sinu konto kohta AJORAs hoiab. Andmete kustutamiseks võta ettevõttega ühendust.</p>
+      <button type="button" class="secondary" id="my-data">Laadi andmed alla</button>`)}</div></div>`;
+  wirePassword();
+  document.querySelector('#my-data').addEventListener('click', async () => {
+    try { download('minu-andmed.json', JSON.stringify(await api('my-data'), null, 2), 'application/json'); }
+    catch (error) { message(error.message, true); }
+  });
   wire('client-profile', async ({ firstName, lastName, phone, birthDate }) => {
     await api('client-profile', { firstName, lastName, phone, birthDate });
     message('Andmed salvestatud.');
@@ -97,13 +161,13 @@ async function clientProfilePage(version) {
 function authPage() {
   const entry = catalog.business ? card('Logi sisse', form('login',
     field('email','E-post','email','autocomplete="email"') + field('password','Parool','password','autocomplete="current-password"'), 'Logi sisse') +
-    (catalog.demo ? '<p class="muted">Näidiskonto: demo@ajora.test. AJORA kuvab genereeritud parooli terminalis ainult konto loomisel.</p>' : '')) +
+    (catalog.demo ? '<p class="muted">Näidiskonto: demo@ajora.test. AJORA kuvab genereeritud parooli terminalis ainult konto loomisel.</p>' : '') + '<p><a href="#forgot">Unustasid parooli?</a></p>') +
     card('Loo kliendikonto', form('register', clientProfileFields() + field('password','Parool','password','minlength="10" autocomplete="new-password"'), 'Loo kliendikonto')) : '';
-  view.innerHTML = intro('Konto', catalog.business ? escape(catalog.business.name) : 'Alusta AJORAga') +
-    `<div class="grid">${entry}${card('Lisa ettevõte', form('company',
+  view.innerHTML = intro('Konto', catalog.business ? escape(catalog.business.name) : catalog.signup ? 'Alusta AJORAga' : 'Ettevõtet ei leitud') +
+    `<div class="grid">${entry}${!catalog.signup ? '' : card('Lisa ettevõte', form('company',
     field('name','Ettevõtte nimi') + field('slug','Ettevõtte aadress','text','placeholder="nt stuudio-b" pattern="[a-z0-9]+(-[a-z0-9]+)*"') +
     field('email','Omaniku e-post','email') + field('password','Parool','password','minlength="10" autocomplete="new-password"'), 'Loo ettevõte'))}</div>`;
-  for (const action of catalog.business ? ['login','register','company'] : ['company']) wire(action, async values => {
+  for (const action of [...(catalog.business ? ['login','register'] : []), ...(catalog.signup ? ['company'] : [])]) wire(action, async values => {
     const result = await api(action, { slug, ...values });
     const destination = '/?company=' + encodeURIComponent(result.slug) + (action === 'register' ? '#book' : '#bookings');
     if (result.slug === slug) {
@@ -129,10 +193,10 @@ function bookingPage() {
       select('employee','Spetsialist', names(eligible)) + select('service','Teenus', []) +
       dateField('day', 'Kuupäev', { min: today, value: today }) + select('start','Vabad kellaajad', []) +
       (guest ? contact : select('repeats','Kordused iga nädal', [[1,'Üks broneering'], ...Array.from({ length: 11 }, (_, i) => [i+2, i+2 + ' nädalat'])])) +
-      '<p class="muted booking-policy">Aega saad muuta või tühistada vähemalt 24 tundi enne broneeringu algust.</p>',
+      '<p class="muted booking-policy">Aega saad muuta või tühistada vähemalt 24 tundi enne broneeringu algust. <a href="#privacy">Kuidas sinu andmeid kasutatakse?</a></p>',
       guest ? 'Broneeri külalisena' : 'Kinnita broneering') + '<button id="refresh-slots" class="secondary" type="button">Värskenda vabu aegu</button>' : user && user.role !== 'client'
       ? '<p>Meeskonnaliikmena saad aja lisada <a href="#bookings">kalendrist</a>.</p>' : '<p>Broneeritavaid teenuseid veel pole.</p>')}
-      ${card('Teenused', services.map(s => `<div class="service"><div><strong>${escape(s.name)}</strong><small>${s.minutes} min</small></div><b>${money(s.cents)}</b></div>`).join('') || '<p>Teenuseid veel pole.</p>')}</div>`;
+      ${card('Teenused', services.map(s => `<div class="service"><div><strong>${escape(s.name)}</strong><small>${s.minutes} min</small></div><b>${money(s.cents)}</b></div>`).join('') || '<p>Teenuseid veel pole.</p>')}</div>${contactLines() ? card('Kontakt', contactLines()) : ''}`;
   if (!canBook) return;
   const book = document.querySelector('#book');
   const controls = book.elements;
@@ -467,12 +531,15 @@ async function bookingList(version) {
   function bookingCells(b) {
     return [
         `<strong>${dateLabel(b.day)}</strong><br>${time(b.start)}–${time(b.end)}`,
-        `<strong>${escape(b.serviceName)}</strong><br>${escape(b.employeeName)} · ${money(b.cents)}`,
+        `<strong>${escape(b.serviceName)}</strong><br>${escape(b.employeeName)} · ${money(b.cents)}${b.roomName ? ` · ${escape(b.roomName)}` : ''}`,
         ...(management ? [escape(b.clientName || b.clientEmail)] : []),
-        b.status === 'cancelled' ? 'Tühistatud' : b.paid ? 'Tasutud' : 'Kinnitatud',
+        b.status === 'cancelled' ? 'Tühistatud' : [visitNames[b.visit] ?? 'Kinnitatud', b.paid ? 'Tasutud' : b.paidCents ? `Ettemaks ${money(b.paidCents)}` : ''].filter(Boolean).join('<br>'),
         b.status === 'cancelled' ? '—' : `<div class="actions">
-          ${!b.paid && (management || b.canChange) ? `<button class="secondary" data-action="move" data-id="${b.id}">Muuda aega</button><button class="secondary" data-action="cancel" data-id="${b.id}">Tühista</button>` : !management && !b.paid ? '<span class="muted">Muutmise tähtaeg möödas</span>' : ''}
-          ${management ? `<button class="secondary" data-action="paid" data-id="${b.id}">${b.paid ? 'Märgi tasumata' : 'Märgi tasutuks'}</button>` : ''}</div>`
+          ${!b.paid && !b.visit && (management || b.canChange) ? `<button class="secondary" data-action="move" data-id="${b.id}">Muuda aega</button><button class="secondary" data-action="cancel" data-id="${b.id}">Tühista</button>` : !management && !b.paid && !b.visit ? '<span class="muted">Muutmise tähtaeg möödas</span>' : ''}
+          ${management && !b.paid ? `<button class="secondary" data-action="payment" data-id="${b.id}">Lisa makse</button>` : ''}
+          ${management && (b.paid || b.paidCents) ? `<button class="secondary" data-action="unpaid" data-id="${b.id}">Märgi tasumata</button>` : ''}
+          ${management && b.day <= catalog.today ? (b.visit ? `<button class="secondary" data-action="visit" data-visit="" data-id="${b.id}">Võta olek tagasi</button>`
+            : `<button class="secondary" data-action="visit" data-visit="done" data-id="${b.id}">Toimus</button><button class="secondary" data-action="visit" data-visit="noshow" data-id="${b.id}">Ei ilmunud</button>`) : ''}</div>`
     ];
   }
   function bookingsOn(day) {
@@ -590,8 +657,27 @@ async function bookingList(version) {
       await load();
       return;
     }
+    if (action === 'payment') {
+      const editor = document.querySelector('#booking-editor');
+      const due = booking.cents - booking.paidCents;
+      editor.innerHTML = card('Lisa makse', `<p>${escape(booking.serviceName)} · tasumata ${money(due)}</p>` + (due > 0 ? form('payment',
+        field('amount', 'Summa eurodes', 'number', `min="0.01" max="${due / 100}" step="0.01" value="${due / 100}"`) +
+        select('method', 'Makseviis', Object.entries(methodNames)), 'Salvesta makse') + '<p class="muted">Ettemaksu puhul sisesta väiksem summa.</p>'
+        : form('payment', '', 'Märgi tasutuks')));
+      wire('payment', values => refresh('booking-action', due > 0
+        ? { id: booking.id, action, cents: amount(values.amount), method: values.method } : { id: booking.id, action: 'paid', paid: true }, 'Makse salvestatud.'));
+      editor.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    if (action === 'unpaid' && !confirm('Kas eemaldad selle broneeringu kõik maksed?')) return;
     trigger.disabled = true;
-    try { await refresh('booking-action', { id: booking.id, action, paid: !booking.paid }, action === 'cancel' ? 'Broneering tühistatud.' : 'Makseolek salvestatud.'); }
+    try {
+      if (action === 'visit') {
+        const { shortages } = await api('booking-action', { id: booking.id, action, visit: trigger.dataset.visit || null });
+        catalog = await api('catalog');
+        await show(currentPage, 'Külastuse olek salvestatud.' + (shortages?.length ? ` Kontrolli laoseisu: ${shortages.join(', ')}.` : ''));
+      } else await refresh('booking-action', action === 'unpaid' ? { id: booking.id, action: 'paid', paid: false } : { id: booking.id, action }, action === 'cancel' ? 'Broneering tühistatud.' : 'Maksed eemaldatud.');
+    }
     catch (error) { message(error.message, true); }
     finally { trigger.disabled = false; }
   });
@@ -616,7 +702,23 @@ async function calendarSettings(version) {
       const range = `${time(o.start)}–${time(o.end)}`;
       return `<li><span>${range}</span><button type="button" class="secondary" data-close-opening="${o.id}" aria-label="Sulge vahemik ${range}">Sulge</button></li>`;
     }).join('')}</ul>` : '<p class="muted">Tänaseks pole erandeid avatud.</p>';
-    editor.innerHTML = `<div class="grid">${card('Veebibroneerimise reeglid', form('calendar-policy',
+    const removable = (items, text, attribute) => items.length ? `<ul class="opening-list">${items.map(item =>
+      `<li><span>${text(item)}</span><button type="button" class="secondary" ${attribute(item)} aria-label="Eemalda ${text(item)}">Eemalda</button></li>`).join('')}</ul>` : '';
+    const dayRange = item => item.firstDay === item.lastDay ? dateLabel(item.firstDay) : `${dateLabel(item.firstDay)} – ${dateLabel(item.lastDay)}`;
+    const timeOffForm = id => form(id, dateField('firstDay', 'Esimene päev', { min: settings.today }) +
+      dateField('lastDay', 'Viimane päev', { min: settings.today }), 'Lisa');
+    const owner = catalog.user.role === 'owner';
+    editor.innerHTML = `<div class="grid">${card('Puhkus ja vabad päevad', '<p>Neil päevadel spetsialisti juurde aegu broneerida ei saa.</p>' +
+        removable(employee.timeOff, dayRange, item => `data-remove-time-off="${item.id}"`) + timeOffForm('calendar-time-off'))}
+      ${card('Lõunapaus', '<p>Pausi ajale broneeringuid ei pakuta.</p>' +
+        removable(employee.breaks, item => `${weekdays[item.weekday]} ${time(item.start)}–${time(item.end)}`, item => `data-remove-break="${item.weekday}"`) +
+        form('calendar-break', select('weekday', 'Nädalapäev', [...(employee.workdays.length ? [['all', 'Kõik tööpäevad']] : []),
+          ...calendarWeekdays.map((day, index) => [(index + 1) % 7, day])]) +
+          field('start', 'Algus', 'time', 'value="12:00"') + field('end', 'Lõpp', 'time', 'value="13:00"'), 'Salvesta paus'))}
+      ${owner ? card('Kogu ettevõte suletud', '<p>Kehtib kõigile spetsialistidele.</p>' +
+        form('calendar-holidays', checkbox('closeOnHolidays', 'Suletud riigipühadel', settings.closeOnHolidays), 'Salvesta riigipühade seade') +
+        '<h3>Muud suletud päevad</h3>' + removable(settings.closures, dayRange, item => `data-remove-closure="${item.id}"`) + timeOffForm('calendar-closure')) : ''}
+      ${card('Veebibroneerimise reeglid', form('calendar-policy',
       field('minNoticeHours', 'Minimaalne etteteatamisaeg tundides', 'number', `min="0" max="720" step="1" value="${escape(employee.minNoticeHours)}"`) +
       checkbox('allowSameDay', 'Luba tänaseks tavagraafiku järgi broneerida', Boolean(employee.allowSameDay)) +
       `<label>Mitu päeva ette saab broneerida<input name="maxAdvanceDays" type="number" min="0" max="730" step="1" value="${escape(employee.maxAdvanceDays)}"></label>
@@ -629,13 +731,32 @@ async function calendarSettings(version) {
         `<label>Spetsialisti teavituse e-post<input type="email" name="email" autocomplete="email" maxlength="254" value="${escape(employee.notificationEmail)}"></label>
         <p class="muted booking-policy">Sellele aadressile saadetakse uue broneeringu teavitus. Tühja välja korral spetsialistile kirja ei saadeta.</p>`, 'Salvesta e-post'))}</div>`;
     async function save(values, feedback) {
-      await api('calendar-settings', { ...context, ...values });
+      const result = await api('calendar-settings', { ...context, ...values });
       const next = await api('calendar-settings');
       if (version !== renderVersion) return;
       settings = next;
-      message(feedback);
+      message(result.conflicts ? `${feedback} Tähelepanu: sellesse aega jääb ${result.conflicts} kinnitatud ${result.conflicts === 1 ? 'broneering' : 'broneeringut'}. Muuda või tühista need kalendris.` : feedback);
       render();
     }
+    const addTimeOff = employee => ({ firstDay, lastDay }) => save({ action: 'time-off', employee, firstDay, lastDay }, 'Vabad päevad salvestatud.');
+    wire('calendar-time-off', addTimeOff(employee.id));
+    wire('calendar-break', values => save({ action: 'break', start: minutes(values.start), end: minutes(values.end),
+      weekdays: values.weekday === 'all' ? employee.workdays : [Number(values.weekday)] }, 'Paus salvestatud.'));
+    if (owner) {
+      wire('calendar-closure', addTimeOff(null));
+      wire('calendar-holidays', values => save({ action: 'holidays', employee: null, closeOnHolidays: Boolean(values.closeOnHolidays) }, 'Riigipühade seade salvestatud.'));
+    }
+    const wireRemoval = (attribute, values) => {
+      for (const trigger of editor.querySelectorAll(`[${attribute}]`)) trigger.addEventListener('click', async () => {
+        trigger.disabled = true;
+        try { await save(values(Number(trigger.getAttribute(attribute))), 'Eemaldatud.'); }
+        catch (error) { if (version === renderVersion) message(error.message, true); }
+        finally { trigger.disabled = false; }
+      });
+    };
+    wireRemoval('data-remove-time-off', timeOff => ({ action: 'remove-time-off', timeOff }));
+    wireRemoval('data-remove-closure', timeOff => ({ action: 'remove-time-off', employee: null, timeOff }));
+    wireRemoval('data-remove-break', weekday => ({ action: 'remove-break', weekday }));
     wire('calendar-policy', values => save({ action: 'policy', minNoticeHours: Number(values.minNoticeHours),
       allowSameDay: Boolean(values.allowSameDay), maxAdvanceDays: values.maxAdvanceDays === '' ? null : Number(values.maxAdvanceDays) }, 'Kalendriseaded salvestatud.'));
     wire('calendar-notification', ({ email }) => save({ action: 'notification', email }, 'Teavituse e-post salvestatud.'));
@@ -654,29 +775,42 @@ async function calendarSettings(version) {
 async function manage(page, version) {
   const data = await api('manage');
   if (version !== renderVersion) return;
-  const { services, employees, hours, products, movements, expenses, clients } = data;
+  const { services, employees, hours, products, movements, expenses, clients, suppliers, serviceProducts, rooms, serviceRooms, payments, accounts } = data;
   const forms = [];
+  let after = () => {};
   const bind = (id, route, convert) => forms.push([id, route, convert]);
   const employeeSelect = () => select('employee','Spetsialist', names(employees));
   const serviceSelect = () => select('service','Teenus', names(services));
+  const resetButton = user => `<button type="button" class="secondary" data-reset-user="${user}">Loo parooli link</button>`;
   let content = '';
   if (page === 'manage') {
     const serviceForm = (s = {}) => form('service' + (s.id || 'new'),
       field('name','Nimi','text',`maxlength="100" value="${escape(s.name)}"`) +
       numberField('minutes','Kestus minutites',5,1,s.minutes) +
       numberField('price','Hind eurodes',0,0.01,s.cents === undefined ? '' : s.cents/100) +
-      checkbox('active','Teenust saab broneerida',s.active !== 0), s.id ? 'Salvesta' : 'Lisa teenus');
+      checkbox('active','Teenust saab broneerida',s.active !== 0) + (rooms.length ? `<fieldset class="stack plain"><legend>Sobivad ruumid</legend>
+        ${rooms.map(room => checkbox('room-' + room.id, escape(room.name) + (room.active ? '' : ' (suletud)'), serviceRooms.some(link => link.service === s.id && link.room === room.id))).join('')}
+        <p class="muted booking-policy">Kui ruume pole valitud, ei piira ruumid seda teenust.</p></fieldset>` : ''), s.id ? 'Salvesta' : 'Lisa teenus');
     for (const s of [{}, ...services]) bind('service' + (s.id || 'new'),'service', v =>
-      ({ id:s.id,name:v.name,minutes:Number(v.minutes),cents:amount(v.price),active:Boolean(v.active) }));
+      ({ id:s.id,name:v.name,minutes:Number(v.minutes),cents:amount(v.price),active:Boolean(v.active),rooms:rooms.filter(room => v['room-' + room.id]).map(room => room.id) }));
     const employeeForm = (e = {}) => form('staff' + (e.id || 'new'),
       field('name','Nimi','text',`maxlength="100" value="${escape(e.name)}"`) +
-      (e.id ? checkbox('active','Spetsialisti saab broneerida',Boolean(e.active)) : ''), e.id ? 'Salvesta' : 'Lisa spetsialist');
+      (e.id ? checkbox('active','Aktiivne (saab broneerida ja töötaja saab sisse logida)',Boolean(e.active)) : ''), e.id ? 'Salvesta' : 'Lisa spetsialist');
     for (const e of [{}, ...employees]) bind('staff' + (e.id || 'new'),'employee', v =>
       ({ id:e.id,name:v.name,active:Boolean(v.active) }));
-    bind('business-address', 'business-address', ({ address }) => ({ address: address.trim() }));
-    content = `<div class="grid">${card('Ettevõtte aadress', form('business-address',
+    bind('business-address', 'business-address', ({ address, phone, email, privacy }) => ({ address: address.trim(), phone: phone.trim(), email, privacy: privacy.trim() }));
+    const roomForm = (room = {}) => form('room' + (room.id || 'new'), field('name', 'Nimi', 'text', `maxlength="100" value="${escape(room.name)}"`) +
+      (room.id ? checkbox('active', 'Ruum on kasutusel', Boolean(room.active)) : ''), room.id ? 'Salvesta' : 'Lisa ruum');
+    for (const room of [{}, ...rooms]) bind('room' + (room.id || 'new'), 'room', v => ({ id: room.id, name: v.name, active: room.id ? Boolean(v.active) : true }));
+    content = `<div class="grid">${card('Ettevõtte andmed', form('business-address',
       `<label>Külastusaadress<input name="address" autocomplete="street-address" maxlength="250" value="${escape(catalog.business.address)}"></label>
-      <p class="muted booking-policy">Määra aadress enne e-kirjade kasutuselevõttu. See lisatakse kliendi kinnituskirja ja meeldetuletusse.</p>`, 'Salvesta aadress'))}
+      <p class="muted booking-policy">Aadress lisatakse kliendi kinnituskirja ja meeldetuletusse.</p>` +
+      optionalField('phone', 'Telefon klientidele', 'tel', `maxlength="32" value="${escape(catalog.business.phone)}"`) +
+      optionalField('email', 'E-post klientidele', 'email', `maxlength="254" value="${escape(catalog.business.email)}"`) +
+      `<label>Andmekaitse lisainfo<textarea name="privacy" rows="5" maxlength="5000">${escape(catalog.business.privacy)}</textarea></label>
+      <p class="muted booking-policy">Kirjuta siia, kes andmete eest vastutab ja kui kaua neid hoitakse. Tekst on avalik <a href="#privacy">andmekaitse lehel</a>.</p>`, 'Salvesta andmed'))}
+      ${card('Ruumid', roomForm() + rooms.map(room => `<details><summary>${escape(room.name)}${room.active ? '' : ' · suletud'}</summary>${roomForm(room)}</details>`).join('') +
+        '<p class="muted">Seo ruumid teenustega teenuse andmete all. Siis ei teki ühte ruumi kahte broneeringut korraga.</p>')}
       ${card('Teenused', serviceForm() + services.map(s =>
       `<details><summary>${escape(s.name)} · ${money(s.cents)}</summary>${serviceForm(s)}</details>`).join(''))}
       ${card('Spetsialistid', employeeForm() + employees.map(e =>
@@ -688,27 +822,42 @@ async function manage(page, version) {
       select('weekday','Nädalapäev',calendarWeekdays.map((day,index)=>[(index + 1) % 7,day]),1) +
       field('start','Algus','time','value="09:00"') + field('end','Lõpp','time','value="17:00"') +
       checkbox('closed','Vaba päev'), 'Salvesta tööaeg') +
-      table(['Spetsialist','Päev','Aeg'], hours.map(h => [escape(employees.find(e => e.id === h.employee)?.name),weekdays[h.weekday],time(h.start)+'–'+time(h.end)]), 'Tööaegu pole.')) : ''}
+      '<details><summary>Vaata kõiki tööaegu</summary>' + table(['Spetsialist','Päev','Aeg'], hours.map(h => [escape(employees.find(e => e.id === h.employee)?.name),weekdays[h.weekday],time(h.start)+'–'+time(h.end)]), 'Tööaegu pole.') + '</details>') : ''}
       ${employees.length ? card('Töötaja konto', form('staff-account', employeeSelect() +
-      field('email','E-post','email') + field('password','Parool','password','minlength="10" autocomplete="new-password"'), 'Loo konto')) : ''}</div>`;
+      field('email','E-post','email') + field('password','Parool','password','minlength="10" autocomplete="new-password"'), 'Loo konto') + accounts.map(account =>
+        `<div class="service"><div><strong>${escape(account.email)}</strong><small>${escape(employees.find(e => e.id === account.employee)?.name)}</small></div>${resetButton(account.id)}</div>`).join('')) : ''}</div>`;
     if (employees.length && services.length) bind('assignment','assignment',v=>({employee:Number(v.employee),service:Number(v.service),remove:Boolean(v.remove)}));
     if (employees.length) {
       bind('hours','hours',v=>({employee:Number(v.employee),weekday:Number(v.weekday),start:minutes(v.start),end:minutes(v.end),closed:Boolean(v.closed)}));
       bind('staff-account','staff-account',v=>({...v,employee:Number(v.employee)}));
     }
   } else if (page === 'stock') {
-    content = card('Tooted', table(['Toode','Tarnija','Laos','Miinimum','Ostuhind','Müügihind'], products.map(p => [
-      escape(p.name),escape(p.supplier),p.stock < p.minimum ? `<strong class="low">${p.stock} · madal laoseis</strong>` : p.stock,
-      p.minimum,money(p.cost),money(p.price)
-    ]),'Tooteid pole.')) + `<div class="grid">${card('Lisa toode', form('product',
-      field('name','Nimi') + field('supplier','Tarnija') + numberField('minimum','Miinimumkogus') +
-      numberField('cost','Ostuhind',0,0.01) + numberField('price','Müügihind',0,0.01), 'Lisa toode'))}
-      ${products.length ? card('Registreeri laoliikumine', form('movement', select('product','Toode',names(products)) +
-      select('type','Toiming',Object.entries(movementNames)) + numberField('quantity','Kogus (inventuuril loendatud kogus)'), 'Salvesta')) : ''}</div>` +
+    const productForm = (p = {}) => form('product' + (p.id || 'new'),
+      field('name', 'Nimi', 'text', `maxlength="100" value="${escape(p.name)}"`) + `<label>Tarnija<select name="supplier">${options([['', 'Tarnija valimata'], ...names(suppliers)], p.supplierId ?? '')}</select></label>` +
+      numberField('minimum', 'Miinimumkogus', 0, 1, p.minimum ?? '') + numberField('cost', 'Ostuhind', 0, 0.01, p.id ? p.cost / 100 : '') +
+      numberField('price', 'Müügihind', 0, 0.01, p.id ? p.price / 100 : '') + (p.id ? checkbox('active', 'Toode on kasutusel', Boolean(p.active)) : ''), p.id ? 'Salvesta' : 'Lisa toode');
+    for (const p of [{}, ...products]) bind('product' + (p.id || 'new'), 'product', v => ({ id: p.id, name: v.name, supplier: Number(v.supplier) || null,
+      minimum: Number(v.minimum), cost: amount(v.cost), price: amount(v.price), active: p.id ? Boolean(v.active) : true }));
+    const supplierForm = (item = {}) => form('supplier' + (item.id || 'new'), field('name', 'Nimi', 'text', `maxlength="100" value="${escape(item.name)}"`) +
+      optionalField('contact', 'Kontaktisik', 'text', `maxlength="100" value="${escape(item.contact)}"`) + optionalField('email', 'E-post', 'email', `maxlength="254" value="${escape(item.email)}"`) +
+      optionalField('phone', 'Telefon', 'tel', `maxlength="32" value="${escape(item.phone)}"`), item.id ? 'Salvesta' : 'Lisa tarnija');
+    for (const item of [{}, ...suppliers]) bind('supplier' + (item.id || 'new'), 'supplier', v => ({ ...v, id: item.id }));
+    const active = products.filter(p => p.active);
+    content = card('Tooted', table(['Toode','Tarnija','Laos','Miinimum','Ostuhind','Müügihind','Kasum ühikult'], active.map(p => [
+      escape(p.name),escape(p.supplierName ?? '—'),p.stock < p.minimum ? `<strong class="low">${p.stock} · madal laoseis</strong>` : p.stock,
+      p.minimum,money(p.cost),money(p.price),money(p.price - p.cost)
+    ]),'Tooteid pole.') + (products.length ? `<h3>Muuda tooteid</h3>${products.map(p => `<details><summary>${escape(p.name)}${p.active ? '' : ' · arhiivis'}</summary>${productForm(p)}</details>`).join('')}` : '')) +
+      `<div class="grid">${card('Lisa toode', productForm())}
+      ${active.length ? card('Registreeri laoliikumine', form('movement', select('product','Toode',names(active)) +
+      select('type','Toiming',Object.entries(movementNames)) + numberField('quantity','Kogus (inventuuril loendatud kogus)'), 'Salvesta')) : ''}
+      ${active.length && services.length ? card('Teenuse materjalikulu', '<p>Kui märgid kalendris külastuse toimunuks, väheneb laoseis siin määratud koguse võrra.</p>' +
+        table(['Teenus','Toode','Kogus'], serviceProducts.map(link => [escape(services.find(x => x.id === link.service)?.name), escape(products.find(x => x.id === link.product)?.name), link.quantity]), 'Materjalikulu pole määratud.') +
+        form('service-product', select('service','Teenus',names(services)) + select('product','Toode',names(active)) + numberField('quantity','Kogus ühe külastuse kohta (0 eemaldab)',0,1,1), 'Salvesta')) : ''}
+      ${card('Tarnijad', supplierForm() + suppliers.map(item => `<details><summary>${escape(item.name)}</summary>${supplierForm(item)}</details>`).join(''))}</div>` +
       card('Laoliikumised', table(['Kuupäev','Toode','Toiming','Muutus','Summa'], movements.map(m =>
-        [dateLabel(m.day),escape(m.name),movementNames[m.type],m.quantity,money(m.cents)]), 'Laoliikumisi pole.'));
-    bind('product','product',v=>({...v,minimum:Number(v.minimum),cost:amount(v.cost),price:amount(v.price)}));
-    if (products.length) bind('movement','movement',v=>({...v,product:Number(v.product),quantity:Number(v.quantity)}));
+        [dateLabel(m.day),escape(m.name),movementNames[m.type],m.quantity > 0 ? '+' + m.quantity : m.quantity,m.cents ? money(m.cents) : '—']), 'Laoliikumisi pole.'));
+    if (active.length && services.length) bind('service-product', 'service-product', v => ({ service: Number(v.service), product: Number(v.product), quantity: Number(v.quantity) }));
+    if (active.length) bind('movement','movement',v=>({...v,product:Number(v.product),quantity:Number(v.quantity)}));
   } else if (page === 'clients') {
     const bookings = await api('bookings');
     if (version !== renderVersion) return;
@@ -722,7 +871,8 @@ async function manage(page, version) {
       <details><summary>Muuda kliendiandmeid</summary>
         ${form('edit-client-' + c.id, clientProfileFields(c, true), 'Salvesta kliendiandmed')}
       </details>
-      ${form('regular-client-' + c.id, checkbox('regular', 'Püsiklient', c.regular), 'Salvesta püsikliendi staatus')}${table(['Aeg','Teenus','Olek'],
+      ${form('regular-client-' + c.id, checkbox('regular', 'Püsiklient', c.regular), 'Salvesta püsikliendi staatus')}<div class="actions">${c.guest ? '' : resetButton(c.id)}
+        <button type="button" class="secondary" data-delete-client="${c.id}">Kustuta kliendi andmed</button></div>${table(['Aeg','Teenus','Olek'],
         bookings.filter(b=>b.client === c.id).map(b=>[dateLabel(b.day)+' '+time(b.start),escape(b.serviceName),b.status === 'cancelled' ? 'Tühistatud' : 'Kinnitatud']), 'Broneeringuid pole.')}</details>`).join('') : '<p>Kliendikontosid veel pole.</p>');
     for (const client of clients) {
       bind('edit-client-' + client.id, 'edit-client', values => ({ ...values, id: client.id }));
@@ -731,24 +881,80 @@ async function manage(page, version) {
   } else {
     const bookings = await api('bookings');
     if (version !== renderVersion) return;
-    const paid = bookings.filter(b=>b.paid && b.status === 'confirmed');
-    const net = (items, check) => items.filter(check).reduce((sum, item)=>sum+item.cents,0);
-    const periods = new Set([...bookings,...expenses,...movements].map(item=>item.day.slice(0,7)));
-    periods.add(catalog.today.slice(0,7));
-    content = card('Kuude ülevaade', table(['Kuu','Kinnitatud ajad','Tasutud teenused','Tootemüük','Kulud ja laoostud','Vahe'],
-      [...periods].sort().reverse().map(month => {
-        const same = item=>item.day.startsWith(month);
-        const services = net(paid,same);
-        const sales = net(movements,m=>same(m) && m.type==='sale');
-        const costs = net(expenses,same)+net(movements,m=>same(m) && m.type==='purchase');
-        return [calendarMonthLabel.format(calendarDate(`${month}-01`)), bookings.filter(b=>same(b) && b.status==='confirmed').length,money(services),money(sales),money(costs),money(services+sales-costs)];
-      }), 'Andmeid pole.')) + `<div class="grid">${card('Lisa kulu',form('expense',
+    const monthName = month => calendarMonthLabel.format(calendarDate(`${month}-01`));
+    const sum = (items, key = 'cents') => items.reduce((total, item) => total + (item[key] ?? 0), 0);
+    const periods = [...new Set([catalog.today, ...[...bookings, ...expenses, ...movements, ...payments].map(item => item.day)].map(day => day.slice(0, 7)))].sort().reverse();
+    const report = month => {
+      const within = items => items.filter(item => item.day.startsWith(month));
+      const visits = within(bookings).filter(b => b.status === 'confirmed');
+      const sales = within(movements).filter(m => m.type === 'sale');
+      const paid = within(payments);
+      const purchases = within(movements).filter(m => m.type === 'purchase');
+      const costs = sum(within(expenses)) + sum(purchases);
+      return { visits, sales, paid, used: within(movements).filter(m => m.type === 'consumption'), costs, balance: sum(paid) + sum(sales) - costs };
+    };
+    const bookingById = new Map(bookings.map(b => [b.id, b]));
+    const group = (month, key) => {
+      const { visits, paid } = report(month);
+      const rows = new Map();
+      const row = name => { if (!rows.has(name)) rows.set(name, { visits: 0, noshow: 0, cents: 0 }); return rows.get(name); };
+      for (const b of visits) { row(b[key]).visits++; if (b.visit === 'noshow') row(b[key]).noshow++; }
+      for (const p of paid) row(bookingById.get(p.booking)[key]).cents += p.cents;
+      return [...rows].sort((a, b) => b[1].cents - a[1].cents).map(([name, x]) => [escape(name), x.visits, x.noshow, money(x.cents)]);
+    };
+    const details = month => {
+      const { sales, used, paid } = report(month);
+      const products = new Map();
+      for (const m of [...sales, ...used]) {
+        const x = products.get(m.name) ?? { sold: 0, used: 0, cents: 0, cost: 0 };
+        x[m.type === 'sale' ? 'sold' : 'used'] -= m.quantity;
+        x.cents += m.cents; x.cost += m.cost ?? 0;
+        products.set(m.name, x);
+      }
+      return `<div class="grid"><div><h3>Teenused</h3>${table(['Teenus','Aegu','Ei ilmunud','Laekunud'], group(month, 'serviceName'), 'Andmeid pole.')}</div>
+        <div><h3>Spetsialistid</h3>${table(['Spetsialist','Aegu','Ei ilmunud','Laekunud'], group(month, 'employeeName'), 'Andmeid pole.')}</div>
+        <div><h3>Makseviisid</h3>${table(['Makseviis','Laekunud'], Object.entries(methodNames).map(([method, name]) => [name, sum(paid.filter(p => p.method === method))]).filter(x => x[1]).map(([name, cents]) => [name, money(cents)]), 'Makseid pole.')}</div>
+        <div><h3>Tooted</h3>${table(['Toode','Müüdud','Teenustes kulunud','Müük','Omahind','Tulemus'], [...products].map(([name, x]) => [escape(name), x.sold, x.used, money(x.cents), money(x.cost), money(x.cents - x.cost)]), 'Müüki ega kulu pole.')}</div></div>`;
+    };
+    content = card('Kuude ülevaade', table(['Kuu','Kinnitatud ajad','Laekunud teenustest','Tootemüük','Kulud ja laoostud','Vahe'], periods.map(month => {
+        const x = report(month);
+        return [monthName(month), x.visits.length, money(sum(x.paid)), money(sum(x.sales)), money(x.costs), money(x.balance)];
+      }), 'Andmeid pole.') + '<p class="muted">Teenuste tulu arvestatakse makse registreerimise päeval, ettemaksud kaasa arvatud.</p><button type="button" class="secondary" id="report-csv">Laadi tabel alla (CSV)</button>') +
+      card('Kuu lähemalt', select('report-month', 'Kuu', periods.map(month => [month, monthName(month)])) + `<div id="report-details">${details(periods[0])}</div>`) + `<div class="grid">${card('Lisa kulu',form('expense',
       field('name','Kirjeldus') + numberField('price','Summa eurodes',0.01,0.01) + dateField('day', 'Kuupäev', { value: catalog.today }), 'Salvesta kulu'))}
       ${card('Muud kulud',table(['Kuupäev','Kirjeldus','Summa'],expenses.map(e=>[dateLabel(e.day),escape(e.name),money(e.cents)]),'Kulusid pole.'))}</div>`;
+    after = () => {
+      view.querySelector('[name="report-month"]').addEventListener('change', event => { document.querySelector('#report-details').innerHTML = details(event.target.value); });
+      document.querySelector('#report-csv').addEventListener('click', () => {
+        const euros = cents => (cents / 100).toFixed(2).replace('.', ',');
+        const rows = [['Kuu','Kinnitatud ajad','Laekunud teenustest','Tootemüük','Kulud ja laoostud','Vahe'], ...periods.map(month => {
+          const x = report(month);
+          return [month, x.visits.length, euros(sum(x.paid)), euros(sum(x.sales)), euros(x.costs), euros(x.balance)];
+        })];
+        download('ajora-aruanne.csv', '\ufeff' + rows.map(row => row.join(';')).join('\r\n'), 'text/csv;charset=utf-8');
+      });
+    };
     bind('expense','expense',v=>({...v,cents:amount(v.price)}));
   }
   view.innerHTML = intro(escape(catalog.business.name), { manage:'Teenused ja meeskond',stock:'Ladu',clients:'Kliendid',reports:'Aruanded' }[page]) + content;
   for (const [id, route, convert] of forms) wire(id, v => refresh(route, convert(v), 'Salvestatud.'));
+  after();
+  for (const trigger of view.querySelectorAll('[data-reset-user]')) trigger.addEventListener('click', async () => {
+    trigger.disabled = true;
+    try {
+      const { link } = await api('reset-link', { user: Number(trigger.dataset.resetUser) });
+      const box = document.createElement('label');
+      box.innerHTML = `Link kehtib 24 tundi ja ühe korra. Saada see ainult konto omanikule.<input type="url" readonly value="${escape(new URL(link, location.origin))}">`;
+      trigger.replaceWith(box);
+      box.querySelector('input').select();
+    } catch (error) { trigger.disabled = false; message(error.message, true); }
+  });
+  for (const trigger of view.querySelectorAll('[data-delete-client]')) trigger.addEventListener('click', async () => {
+    if (!confirm('Kas kustutad selle kliendi isikuandmed ja konto? Seda ei saa tagasi võtta. Broneeringud jäävad arvestusse ilma nimeta.')) return;
+    trigger.disabled = true;
+    try { await refresh('delete-client', { id: Number(trigger.dataset.deleteClient) }, 'Kliendi andmed on kustutatud.'); }
+    catch (error) { trigger.disabled = false; message(error.message, true); }
+  });
 }
 
 async function show(page = location.hash.slice(1), feedback = '') {
@@ -760,10 +966,13 @@ async function show(page = location.hash.slice(1), feedback = '') {
     allowed.bookings = catalog.user.role === 'client' ? 'Minu ajad' : 'Kalender';
     if (catalog.user.role === 'client') allowed.profile = 'Minu andmed';
     else allowed.calendarSettings = 'Kalendriseaded';
-    if (catalog.user.role === 'owner') Object.assign(allowed,{manage:'Haldus',clients:'Kliendid',stock:'Ladu',reports:'Aruanded'});
+    if (catalog.user.role === 'owner') Object.assign(allowed,{manage:'Haldus',clients:'Kliendid',stock:catalog.lowStock ? `Ladu (${catalog.lowStock})` : 'Ladu',reports:'Aruanded'});
+    if (catalog.user.role !== 'client') allowed.settings = 'Minu konto';
   }
+  const hidden = catalog.business ? { privacy: privacyPage, ...(catalog.user ? {} : { forgot: forgotPage }) } : {};
+  const resetToken = page.match(/^reset=([a-f0-9]{64})$/)?.[1];
   const guestToken = page.match(/^guest=([a-f0-9]{64})$/)?.[1];
-  currentPage = guestToken ? 'guest' : Object.hasOwn(allowed,page) ? page : catalog.user && catalog.user.role !== 'client' ? 'bookings' : catalog.business ? 'book' : 'account';
+  currentPage = guestToken ? 'guest' : resetToken ? 'reset' : Object.hasOwn(hidden, page) ? page : Object.hasOwn(allowed,page) ? page : catalog.user && catalog.user.role !== 'client' ? 'bookings' : catalog.business ? 'book' : 'account';
   message(feedback);
   nav.innerHTML = Object.entries(allowed).map(([id,title]) =>
     `<a href="#${id}" ${id === currentPage ? 'aria-current="page"' : ''}>${title}</a>`).join('') +
@@ -774,7 +983,10 @@ async function show(page = location.hash.slice(1), feedback = '') {
   });
   document.querySelector('.brand').href = '/?company=' + encodeURIComponent(slug);
   try {
-    if (currentPage === 'account') authPage();
+    if (resetToken) resetPage(resetToken);
+    else if (Object.hasOwn(hidden, currentPage)) hidden[currentPage]();
+    else if (currentPage === 'settings') accountSettingsPage();
+    else if (currentPage === 'account') authPage();
     else if (currentPage === 'book') bookingPage();
     else {
       view.innerHTML = '<p>Laen andmeid…</p>';
@@ -790,6 +1002,7 @@ async function show(page = location.hash.slice(1), feedback = '') {
 }
 try {
   catalog = await api('catalog');
+  slug = catalog.business?.slug ?? slug;
   addEventListener('hashchange', () => show());
   await show();
 } catch (error) { view.innerHTML = ''; message(error.message, true); }

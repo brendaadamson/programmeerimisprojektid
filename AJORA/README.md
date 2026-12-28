@@ -2,6 +2,39 @@
 
 Eestikeelne veebirakendus teenusepakkujatele. Klient saab valida teenuse ja spetsialisti, broneerida aja ning oma broneeringuid muuta. Ettevõte saab hallata meeskonda, teenuseid, töögraafikuid, broneeringuid, kliendiajalugu ja ladu.
 
+## Projekti plaan
+
+**Eesmärk:** luua veebipõhine broneerimis- ja haldussüsteem, mis aitab teenusepakkujatel korraldada igapäevast tööd ühest keskkonnast ja vähendab käsitsi tehtavat tööd.
+
+**Sihtgrupp:** ilusalongid, massöörid ja terapeudid, autoremonditöökojad, personaaltreenerid ja spordistuudiod, konsultandid ja õpetajad, erakliinikud ning teised teenusepakkujad, kelle teenust saab aja alusel broneerida.
+
+**Tehnoloogiad:** HTML, CSS, JavaScript, Node.js, SQLite, Git ja GitHub.
+
+| Nr | Planeeritud funktsioon | Seis |
+| --- | --- | --- |
+| 1 | Klientide haldamine | Valmis |
+| 2 | Teenuste ja hinnakirjade koostamine | Valmis |
+| 3 | Töötajate ja ruumide haldamine | Valmis |
+| 4 | Individuaalsed töögraafikud, puhkused ja pausid | Valmis |
+| 5 | Korduvbroneeringud | Valmis |
+| 6 | Broneeringute kinnitamine ja tühistamine | Valmis |
+| 7 | Automaatsed meeldetuletused | Kood valmis, päris saatmiseks tuleb seadistada Resend |
+| 8 | Ettemaksed ja maksed | Ettemaksed ja maksed registreeritakse käsitsi, veebimaksed tegemata |
+| 9 | Kliendikaardid ja teenuste ajalugu | Valmis |
+| 10 | Statistika ja müügiaruanded | Valmis |
+| 11 | Tulude ja kulude ülevaade | Valmis |
+| 12 | Toodete lisamine ja muutmine | Valmis |
+| 13 | Laokoguste jälgimine | Valmis |
+| 14 | Sisseostu ja müügi arvestus | Valmis |
+| 15 | Toodete sidumine teenustega | Valmis |
+| 16 | Lao automaatne vähenemine | Valmis |
+| 17 | Minimaalne laoseis ja teavitused | Hoiatus menüüs valmis, e-kiri vajab Resendi |
+| 18 | Tarnijate andmete haldamine | Valmis |
+| 19 | Inventuur | Valmis |
+| 20 | Omahinna ja müügihinna arvestus | Valmis |
+
+**Valmisoleku kriteeriumid:** kasutaja saab luua konto, hallata teenuseid, vaadata vabu aegu ja teha broneeringuid. Ettevõtte haldur saab hallata kliente, töötajate graafikuid, broneeringuid ja laoseisu. Süsteem võimaldab jälgida makseid ning kuvab ettevõtte tegevuse statistikat.
+
 ## Käivita Macis
 
 1. Ava projekti kaust AJORA VS Code’is.
@@ -18,7 +51,7 @@ Windows PowerShellis määra `$env:AJORA_ENV = "development"` ja `$env:AJORA_DEM
 
 ## Proovi Stuudio B näidist
 
-- Omaniku näidiskonto on `demo@ajora.test`. Parool genereeritakse konto loomisel, salvestatakse andmebaasi räsina ja kuvatakse ainult kohaliku serveri terminalis sellel käivitusel. Järgmisel käivitusel parooli uuesti ei kuvata. Kui parool on kadunud, käivita uus demo eraldi tühja `AJORA_DB` failiga; ära kustuta olemasolevat andmebaasi.
+- Omaniku näidiskonto on `demo@ajora.test`. Parool genereeritakse konto loomisel, salvestatakse andmebaasi räsina ja kuvatakse ainult kohaliku serveri terminalis sellel käivitusel. Järgmisel käivitusel parooli uuesti ei kuvata. Kui parool on kadunud, loo uus link käsuga `AJORA_DB=ajora-demo.sqlite npm run owner-reset -- stuudio-b demo@ajora.test`.
 - Ava **Broneeri**, vali spetsialist, teenus ja vaba aeg. Konto pole kohustuslik: külaline lisab nime, e-posti ja telefoni ning saab pärast kinnitamist privaatse halduslingi. Salvesta link ja ära jaga seda. Soovi korral saab enne broneerimist luua konto menüüs **Konto**.
 - Külaline ja kontoga klient saavad tasumata broneeringut muuta või tühistada vähemalt 24 tundi enne selle algust. Kui tähtaeg on möödunud või broneering on tasutud, tuleb pöörduda stuudio poole.
 - Omanik näeb broneeringut kalendris. Omaniku ja kliendi korraga proovimiseks kasuta kliendi jaoks privaatakent.
@@ -29,13 +62,43 @@ Windows PowerShellis määra `$env:AJORA_ENV = "development"` ja `$env:AJORA_DEM
 
 Käivita rakendus ilma `AJORA_DEMO` muutujata ja määra `AJORA_DB` uue tühja andmebaasifaili teeks. Ava avaleht ning vali **Lisa ettevõte**. Lisa omaniku vaates teenus ja spetsialist, seo need omavahel ning määra tööaeg. Kliendile mõeldud lehe aadress sisaldab ettevõtte tunnust, näiteks `/?company=stuudio-b#book`.
 
-Kuvatud vabad ajad põhinevad spetsialisti nädalagraafikul, teenuse kestusel, kalendriseadetel ja kinnitatud broneeringutel. Korduvbroneeringu kõik ajad peavad olema saadaval. Lao liikumised hõlmavad oste, müüki, käsitsi sisestatud teenusekulu ja inventuuri. Aruanne summeerib tasutuks märgitud broneeringud, tootemüügi, laoostud ja sisestatud kulud.
+Kuvatud vabad ajad põhinevad spetsialisti nädalagraafikul, teenuse kestusel, kalendriseadetel ja kinnitatud broneeringutel. Korduvbroneeringu kõik ajad peavad olema saadaval. Lao liikumised hõlmavad oste, müüki, teenusekulu ja inventuuri. Aruanne summeerib registreeritud maksed, tootemüügi, laoostud ja sisestatud kulud.
 
 ## Spetsialisti kalendriseaded
 
 **Kalendriseaded** menüüs näeb töötajakonto oma spetsialisti ja omanik saab valida ettevõtte spetsialisti. Määra minimaalne etteteatamisaeg tundides ja mitu kalendripäeva ette saab broneerida (viimane päev kaasa arvatud). Tühjaks jäetud horisont tähendab, et kuupäevapiirangut pole. Kui soovid, et klient saaks broneerida alles alates homsest, võta maha linnuke **Luba tänaseks tavagraafiku järgi broneerida**. Nulltunnine etteteatamisaeg seda linnukest ei asenda.
 
 **Ava aeg tänaseks** lisab ainult Tallinna aja järgi praeguseks kuupäevaks ajavahemiku, mis on veebis kohe broneeritav ka tavagraafikust ja etteteatamisaja reeglist väljaspool. Teenus peab täies pikkuses vahemikku mahtuma ning juba kinnitatud aegu ei saa üle broneerida. Erandi sulgemine ei tühista olemasolevaid broneeringuid. Kliendibroneeringud kinnitatakse automaatselt. Töötaja ja omanik saavad kalendrist ise lisada või muuta broneeringut ka väljaspool veebibroneerimise etteteatamisaega ja horisonti. Uuendus ei muuda senist saadavust enne reeglite seadistamist.
+
+## Puhkused, pausid ja riigipühad
+
+**Kalendriseaded** lehel saab töötaja märkida enda puhkuse ja lõunapausi. Omanik saab teha seda kõigi eest, sulgeda kogu ettevõtte valitud päevadeks ning otsustada, kas ettevõte on riigipühadel suletud. Uuel ettevõttel on riigipühade sulgemine sees. Varem loodud ettevõttel tuleb see ise sisse lülitada, sest uuendus ei muuda senist saadavust.
+
+- Puhkus ja suletud päev peatavad kõik uued broneeringud, ka **Ava aeg tänaseks** erandi.
+- Riigipüha ja lõunapaus kehtivad tavagraafikule. **Ava aeg tänaseks** on teadlik erand ja jääb kehtima.
+- Piirangud kehtivad ka siis, kui broneeringu lisab töötaja või omanik.
+- Olemasolevaid broneeringuid ei tühistata. Rakendus ütleb, mitu kinnitatud aega jääb puhkuse sisse, ja need tuleb kalendris ise lahendada.
+
+Kui omanik eemaldab spetsialistil linnukese **Aktiivne**, logitakse töötaja kohe välja ja ta ei saa enam sisse logida. Taasaktiveerimisel ligipääs taastub.
+
+## Ruumid, maksed ja ladu
+
+- **Ruumid:** lisa ruumid lehel **Haldus** ja märgi teenuse juures, millised neist sobivad. AJORA valib broneeringule ise vaba ruumi. Teenust, millel ruume pole valitud, ruumid ei piira.
+- **Maksed:** kalendris saab broneeringule lisada ettemaksu või kogu summa ja makseviisi. Tulu läheb aruandesse makse registreerimise päeval. Enne makstud broneeringu tühistamist lahenda tagasimakse ja märgi broneering tasumata.
+- **Külastus:** nupp **Toimus** vähendab ladu teenusele määratud materjalikulu võrra. Oleku tagasivõtmine taastab koguse. Kui laos on arvestuslikult liiga vähe, läheb seis miinusesse ja rakendus palub selle üle kontrollida.
+- **Madal laoseis:** omanik näeb menüüs toodete arvu, mille kogus on alla miinimumi. Seadistatud e-posti korral saadetakse ka üks kiri.
+
+## Paroolid ja andmekaitse
+
+- Igaüks saab parooli muuta oma konto lehel. Teised seadmed logitakse välja.
+- Omanik saab töötajale või kliendile luua ühekordse lingi, mis kehtib 24 tundi. Seadistatud e-posti korral saab lingi ka ise tellida (kehtib ühe tunni).
+- Omaniku parooli taastamine serveri arvutis: `npm run owner-reset -- ettevõtte-tunnus omanik@example.ee`.
+- Klient saab oma andmed alla laadida. Omanik saab kliendi isikuandmed kustutada, broneeringud ja maksed jäävad arvestusse nimeta.
+- Ettevõtte kontaktid ja andmekaitse lisainfo muudetakse lehel **Haldus** ja kuvatakse lehel **Andmekaitse**.
+
+## Varundamine
+
+`npm run backup` teeb andmebaasist kontrollitud koopia kausta `backups`. Teise andmebaasi või kausta jaoks kasuta muutujaid `AJORA_DB` ja `AJORA_BACKUP_DIR`. Koopia sisaldab klientide andmeid, seega ei tohi see GitHubi sattuda.
 
 ## Kuupäevad ja broneeringute e-kirjad
 
@@ -66,11 +129,14 @@ Olemasolev kohalik `ajora.sqlite` võib sisaldada varasema demo näidisomaniku k
 | `server.js` | HTTP-server, kontoõigused, ärireeglid ja andmebaasipäringud |
 | `schema.sql` ja `migrations/` | SQLite'i baasskeem ja versioonitud uuendused |
 | `booking-time.js` | Tallinna aja teisendus ja kliendi 24 tunni reegel |
+| `holidays.js` | Eesti riigipühade arvutamine |
 | `runtime-config.js` | Keskkonnarežiimid, andmebaasitee ja e-kirjade lubamine |
-| `test/` | Broneeringu API ja ajareeglite testid |
+| `tools/` | Varundamine ja omaniku parooli taastamine |
+| `PAIGALDAMINE.md` | Mida teha enne päris klientide lisamist |
+| `test/` | Broneerimise, puhkuste, ligipääsu ja ajareeglite testid |
 | `public/` | Eestikeelne brauseriliides |
-| `logi.md` | Esimese versiooni töölogi |
+| `logi.md` | Projekti arenduslogi |
 
 ## Versiooni ulatus
 
-Maksed registreeritakse käsitsi. Maksevärav, SMS-i saatmine, ruumide saadavus, platvormiülene administraator ja automaatne teenusepõhine laokulu on edasised arendused. Rakendus on ette nähtud kohalikuks käivitamiseks. Avaliku pilootkasutuse jaoks tuleb määrata majutus, turvaline ühendus, varundus ja kontode taastamise kord. Kasuta näidisrežiimi testandmetega.
+Teadlikult on tegemata veebimaksed (vajavad ettevõtte lepingut makseteenuse pakkujaga), SMS-id ja platvormiülene administraator. Enne päris klientide lisamist läbi [PAIGALDAMINE.md](PAIGALDAMINE.md).
