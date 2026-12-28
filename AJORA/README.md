@@ -96,7 +96,7 @@ Foto lisab omanik inimese lehel või töötaja ise lehel **Minu profiil**. Pilt 
 
 ## Tööaeg kalendris
 
-Päevavaates on iga inimese nime all tema tööaeg, nädalavaates iga päeva all tööl olijad ja kuuvaates tööaeg või tööl olijate arv. Tööaeg on hele, paus viirutatud ja muu aeg hall. Halli aega saab meeskond ikka broneeringuid panna.
+Päevavaates on iga inimese nime all tema tööaeg, nädalavaates iga päeva all tööl olijad ja kuuvaates tööaeg või tööl olijate arv. Omanik valib nuppudega, kelle kalendrid on kõrvuti: iga klõps lisab või eemaldab ühe inimese ja **Kõik** näitab tervet meeskonda. Tööaeg on hele, paus viirutatud ja muu aeg hall. Halli aega saab meeskond ikka broneeringuid panna.
 
 ## Püsikliendid ja sünnipäevad
 

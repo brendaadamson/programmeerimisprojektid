@@ -251,3 +251,7 @@ img.avatar { object-fit:cover; } .avatar.large { width:6rem; height:6rem; font-s
 .row-button .whos { display:flex; flex-wrap:wrap; gap:.1rem .8rem; } .row-button .who { display:inline-flex; align-items:center; gap:.3rem; } .who .dot { width:.6rem; height:.6rem; }
 .birthday-field { display:grid; gap:.4rem; } #who > .birthday-field { width:100%; }
 @media (max-width:760px) { .client-bar .segments { flex:1 0 100%; } .segments button { padding-inline:.5rem; } .month-birthday span { display:none; } }
+
+/* Kelle kalendrid on kõrvuti */
+.people-picker { display:flex; flex-wrap:wrap; gap:.45rem; margin:.7rem 0 .8rem; } .people-picker button { min-height:44px; padding:.35rem 1rem; gap:.5rem; border:1.5px solid var(--line); border-radius:99px; background:#fff; color:var(--ink); font-weight:500; } .people-picker button:hover { border-color:var(--ink); }
+.people-picker [aria-pressed="true"] { background:var(--lak,var(--tint)); border-color:var(--lak-ink,var(--brand)); color:var(--lak-ink,var(--brand)); font-weight:650; }

@@ -5,7 +5,11 @@ import { moveSheet } from './booking.js';
 import { draggable } from './drag.js';
 import { ageOn, bindBirthday, birthdayFields, birthdaySheet, dayWord } from './clients.js';
 
-const view = { mode: 'day', day: '', person: 0 };
+// people: kelle kalendrid on kõrvuti, valimise järjekorras. Tühi tähendab kogu meeskonda.
+const view = { mode: 'day', day: '', people: null };
+const peopleKey = () => `ajora-kalender-${app.slug}`;
+function savedPeople() { try { const list = JSON.parse(localStorage.getItem(peopleKey())); return Array.isArray(list) ? list : []; } catch { return []; } }
+function savePeople() { try { localStorage.setItem(peopleKey(), JSON.stringify(view.people)); } catch { /* Valik kehtib siis kuni lehe sulgemiseni. */ } }
 const clientOf = b => b.clientName || b.clientEmail || 'Nimeta klient';
 const isOwner = () => app.catalog.user.role === 'owner';
 const nowMinutes = () => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Tallinn', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts().map(x => [x.type, x.value])); return Number(p.hour) * 60 + Number(p.minute); };
@@ -56,15 +60,16 @@ export async function calendarPage(root, current) {
   view.day ||= catalog.today;
   const [items, birthdays, schedule] = await Promise.all([api('bookings'), api('birthdays'), api('calendar-settings')]);
   if (!current()) return;
-  if (!catalog.employees.some(e => e.id === view.person)) view.person = 0;
   const people = isOwner() ? catalog.employees : catalog.employees.filter(e => e.id === catalog.user.employee);
-  const shown = items.filter(b => !view.person || b.employee === view.person).sort(byTime);
+  view.people = (view.people ?? savedPeople()).filter(id => people.some(e => e.id === id));
+  const picked = id => !view.people.length || view.people.includes(id);
+  const shown = items.filter(b => picked(b.employee)).sort(byTime);
   const active = shown.filter(b => b.status === 'confirmed');
-  const birthdayRows = (day, person = view.person) => birthdaysOn(birthdays.filter(b => !person || b.employee === person), day);
+  const birthdayRows = (day, person = 0) => birthdaysOn(birthdays.filter(b => person ? b.employee === person : picked(b.employee)), day);
   const birthdayChip = (rows, day) => `<button type="button" class="birthday ${tone(rows[0].employee)}" data-birthday="${rows[0].client}" data-birthday-day="${day}" aria-label="Sünnipäev: ${esc(rows[0].name)}" title="${esc(rows[0].name)}, püsiklient: ${rows.map(r => esc(r.employeeName)).join(', ')}">${icon('cake')}<span>${esc(rows[0].name)}</span></button>`;
 
   // Millal on inimene end sel päeval tööle märkinud: { ranges, pause } või { ranges: [], label } vaba päeva puhul.
-  const team = view.person || people.length === 1 ? people.filter(e => !view.person || e.id === view.person) : people;
+  const team = view.people.length ? view.people.map(id => people.find(e => e.id === id)) : people;
   const solo = team.length === 1 ? team[0].id : 0;
   function workday(person, day) {
     const e = schedule.employees.find(item => item.id === person);
@@ -103,8 +108,8 @@ export async function calendarPage(root, current) {
     root.innerHTML = pageHead('Kalender', `<button type="button" id="new">${icon('plus')}Uus broneering</button>`) + `<div class="calendar-bar">
       <div class="calendar-move"><button type="button" class="quiet" data-shift="-1" aria-label="Eelmine">${icon('back')}</button><button type="button" class="secondary" data-today>Täna</button><button type="button" class="quiet" data-shift="1" aria-label="Järgmine">${icon('next')}</button></div>
       <h2 aria-live="polite">${title}</h2>
-      ${isOwner() && people.length > 1 ? `<label class="inline-select"><span class="sr">Spetsialist</span><select id="person">${options([[0, 'Kogu meeskond'], ...people.map(e => [e.id, e.name])], view.person)}</select></label>` : ''}
       <div class="segments" role="group" aria-label="Vaade">${[['day', 'Päev'], ['week', 'Nädal'], ['month', 'Kuu']].map(([id, name]) => `<button type="button" data-mode="${id}" aria-pressed="${view.mode === id}">${name}</button>`).join('')}</div></div>
+      ${people.length > 1 ? `<div class="people-picker" role="group" aria-label="Kelle kalendrid on näha"><button type="button" data-person="0" aria-pressed="${!view.people.length}">Kõik</button>${people.map(e => `<button type="button" class="${tone(e.id)}" data-person="${e.id}" aria-pressed="${view.people.includes(e.id)}"><i class="dot ${tone(e.id)}"></i>${esc(e.name)}</button>`).join('')}</div>` : ''}
       <details class="picker-jump"><summary>Mine kuupäevale</summary>${dateField('jump', 'Kuupäev', { value: view.day })}</details><div id="calendar"></div>`;
     const box = root.querySelector('#calendar');
     if (view.mode === 'month') month(box);
@@ -114,7 +119,7 @@ export async function calendarPage(root, current) {
     }));
     else {
       const onDay = active.filter(b => b.day === view.day);
-      const columns = people.filter(e => !view.person || e.id === view.person);
+      const columns = [...team];
       // Ka mitteaktiivse spetsialisti olemasolevad ajad peavad päevavaates näha olema.
       for (const b of onDay) if (!columns.some(e => e.id === b.employee)) columns.push({ id: b.employee, name: b.employeeName });
       timeline(box, columns.map(e => ({ day: view.day, title: `<span class="column-title">${e.photo ? `<i class="photo-ring ${tone(e.id)}">${avatar(e, 'small')}</i>` : `<i class="dot ${tone(e.id)}"></i>`}${esc(e.name)}</span>${roomNames(e.id)}`, hours: workHead(view.day, e.id), birthdays: birthdayRows(view.day, e.id), bookings: onDay.filter(b => b.employee === e.id), person: e.id })));
@@ -126,7 +131,7 @@ export async function calendarPage(root, current) {
   }
   function bind(box) {
     mountDates(root, catalog.today);
-    onClick(root, '#new', () => newBooking({ day: view.day, employee: view.person }));
+    onClick(root, '#new', () => newBooking({ day: view.day, employee: team[0]?.id }));
     onClick(root, '[data-today]', () => { view.day = catalog.today; draw(); });
     onClick(root, '[data-shift]', button => {
       const step = Number(button.dataset.shift);
@@ -136,7 +141,14 @@ export async function calendarPage(root, current) {
       root.querySelector(`[data-shift="${step}"]`).focus();
     });
     onClick(root, '[data-mode]', button => { view.mode = button.dataset.mode; draw(); root.querySelector(`[data-mode="${view.mode}"]`).focus(); });
-    root.querySelector('#person')?.addEventListener('change', event => { view.person = Number(event.target.value); void app.render(); });
+    // Esimene klõps jätab alles ühe inimese, iga järgmine lisab kõrvale ühe või võtab ta ära.
+    onClick(root, '[data-person]', async button => {
+      const id = Number(button.dataset.person);
+      view.people = !id ? [] : view.people.includes(id) ? view.people.filter(x => x !== id) : [...view.people, id];
+      savePeople();
+      await app.render();
+      document.querySelector(`[data-person="${id}"]`)?.focus();
+    });
     root.querySelector('[name="jump"]').addEventListener('change', event => { const value = dateValue(event.target); if (value) { view.day = value; draw(); } });
     onClick(box, '[data-open-day]', button => { view.day = button.dataset.openDay; view.mode = 'day'; draw(); });
     onClick(box, '[data-birthday]', button => { const day = button.dataset.birthdayDay; birthdaySheet(birthdayRows(day).find(rows => rows[0].client === Number(button.dataset.birthday)), day); });

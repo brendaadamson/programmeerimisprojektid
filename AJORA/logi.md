@@ -174,3 +174,13 @@
 ### AI kasutamine
 
 - Idee ja soovid andsin mina, koodi ja testid kirjutas Claude.
+
+## 28.12.2026 – töötajate kalendrid kõrvuti, versioon 2.7
+
+### Tehtud tegevused
+
+- Kalendris saab nuppudega valida, mitme ja kelle kalendrid on korraga näha. Valik jääb brauserisse meelde.
+
+### AI kasutamine
+
+- Soovi andsin mina, koodi kirjutas Claude.
