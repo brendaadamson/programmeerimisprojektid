@@ -1,6 +1,6 @@
 // Klientide ja kalendri ületoomine teisest süsteemist.
 import { app, api, count, dateLabel, esc, icon, money, onClick, options, pageHead, refresh, table, time } from './core.js';
-import { guessColumns, parseCsv, parseDay, parseDuration, parseMoney, parseTimes, readTable, splitHeader, splitName } from './table-file.js';
+import { guessColumns, parseCsv, parseDay, parseDuration, parseMoney, parseTimes, readTable, personName, splitHeader } from './table-file.js';
 
 const fieldNames = {
   clients: { name: 'Nimi (ees- ja perekonnanimi koos)', firstName: 'Eesnimi', lastName: 'Perekonnanimi', phone: 'Telefon', email: 'E-post', birthDate: 'Sünnikuupäev' },
@@ -63,12 +63,12 @@ export async function importPage(root, current) {
       const bad = [], ready = [];
       const picked = (type, key) => Number([...links.querySelectorAll(`[data-${type}]`)].find(x => x.dataset[type] === key)?.value) || null;
       const everyone = Number(links.querySelector('#everyone')?.value) || null;
-      if (kind === 'clients' && column('name') < 0 && column('firstName') < 0) throw new Error('Vali, millises veerus on kliendi nimi.');
+      if (kind === 'clients' && column('name') < 0 && column('firstName') < 0 && column('lastName') < 0) throw new Error('Vali, millises veerus on kliendi nimi.');
       if (kind === 'bookings' && column('day') < 0) throw new Error('Vali, millises veerus on kuupäev.');
       if (kind === 'bookings' && column('employee') < 0 && !everyone) throw new Error('Vali, kelle kalender see on.');
       rows.forEach((row, index) => {
         const skip = reason => bad.push([index + 1, row.filter(Boolean).slice(0, 4).join(', ').slice(0, 90), reason]);
-        const own = cell(row, 'firstName') ? { firstName: cell(row, 'firstName'), lastName: cell(row, 'lastName') } : splitName(cell(row, 'name'));
+        const own = personName(cell(row, 'firstName'), cell(row, 'lastName'), cell(row, 'name'));
         const person = { firstName: own.firstName.slice(0, 100), lastName: own.lastName.slice(0, 100), phone: cell(row, 'phone').slice(0, 60), email: cell(row, 'email').slice(0, 254) };
         if (kind === 'clients') {
           if (!person.firstName) return skip('Nimi puudub');

@@ -196,3 +196,14 @@
 ### AI kasutamine
 
 - Soovid andsin mina, koodi ja testid kirjutas Claude ning tema tegi ka proovimise.
+
+## 28.12.2026 – nimede parandus, versioon 2.8.1
+
+### Tehtud tegevused
+
+- Ületoomisel sattus täisnimi nii ees- kui ka perekonnanimeks. Nüüd jagab AJORA sellise nime ise õigesti kaheks.
+- `npm run fix-names` parandab juba lisatud kliendid ja teeb enne varukoopia. Lisandus test.
+
+### AI kasutamine
+
+- Vea leidsin mina, põhjuse leidis ja koodi kirjutas Claude.

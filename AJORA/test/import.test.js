@@ -6,7 +6,7 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { guessColumns, parseCsv, parseDay, parseDuration, parseMoney, parseTimes, readCalendar, splitHeader, splitName } from '../public/table-file.js';
+import { guessColumns, parseCsv, parseDay, parseDuration, parseMoney, parseTimes, personName, readCalendar, splitHeader, splitName } from '../public/table-file.js';
 
 test('reads dates, times, prices and names as different systems write them', () => {
   for (const value of ['28.12.2026', '2026-12-28 10:00', '28/12/2026', '28. dets 2026', '28 Dec 2026, 10:00', 'E 28.12.2026', '46384']) assert.equal(parseDay(value), '2026-12-28', value);
@@ -21,6 +21,11 @@ test('reads dates, times, prices and names as different systems write them', () 
   assert.deepEqual(['1 h 30 min', '1:30', '90', '1,5 h', '45min'].map(parseDuration), [90, 90, 90, 90, 45]);
   assert.deepEqual(['35 €', '35,50', '1 200.00 EUR', '1.200,00', ''].map(parseMoney), [3500, 3550, 120000, 120000, null]);
   assert.deepEqual(splitName('Mari Liis Tamm'), { firstName: 'Mari Liis', lastName: 'Tamm' });
+  for (const names of [['Mari Tamm', 'Mari Tamm'], ['Mari Tamm', ''], ['', 'Mari Tamm'], ['Mari Tamm', 'Tamm'], ['Tamm Mari', 'Tamm'], ['Mari', 'Tamm'], ['Mari', 'Mari Tamm'], ['', '', 'Mari Tamm']]) {
+    assert.deepEqual(personName(...names), { firstName: 'Mari', lastName: 'Tamm' }, names.join('|'));
+  }
+  assert.deepEqual(personName('Mari', 'Mari'), { firstName: 'Mari', lastName: '' });
+  assert.deepEqual(guessColumns(['Ees- ja perekonnanimi', 'Lisainfo'], ['firstName', 'lastName', 'name', 'note']), { note: 1, name: 0 });
   assert.deepEqual(splitName('Tamm, Mari'), { firstName: 'Mari', lastName: 'Tamm' });
 });
 

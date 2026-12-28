@@ -142,18 +142,30 @@ export function splitName(value) {
   return parts.length < 2 ? { firstName: text, lastName: '' } : { firstName: parts.slice(0, -1).join(' '), lastName: parts.at(-1) };
 }
 
+// Kui täisnimi on kogemata mõlemas nimelahtris või eesnime veerus, jagatakse see õigesti kaheks.
+export function personName(first, last, full) {
+  const clean = value => String(value ?? '').replace(/\s+/g, ' ').trim(), a = clean(first), b = clean(last), low = a.toLowerCase(), end = b.toLowerCase();
+  if (!a && !b) return splitName(full);
+  if (!a || !b || low === end) return splitName(a || b);
+  if (low.endsWith(` ${end}`)) return { firstName: a.slice(0, -b.length - 1), lastName: b };
+  if (low.startsWith(`${end} `)) return { firstName: a.slice(b.length + 1), lastName: b };
+  if (end.startsWith(`${low} `)) return { firstName: a, lastName: b.slice(a.length + 1) };
+  return { firstName: a, lastName: b };
+}
+
+const bothNames = /ees.*pere|pere.*ees|first.*last|täisnimi|full.?name/i;
 const guesses = {
   birthDate: /sünni|birth|\bdob\b/i, firstName: /eesnimi|first.?name|given/i, lastName: /perek|perenimi|last.?name|surname|family/i,
   email: /e-?post|e-?mail|meil/i, phone: /telef|phone|mobii?l|gsm/i,
   employee: /töötaja|teenindaja|spetsialist|meister|staff|employee|team|provider|resource/i, service: /teenus|service|protseduur|treatment/i,
   duration: /kestus|duration|pikkus/i, end: /lõpp|lõpeb|\bend|until/i, price: /hind|price|summa|amount|total|maksumus/i, status: /staatus|olek|status|seisund/i,
-  day: /kuupäev|\bdate|päev|algus|algab|start|\baeg/i, start: /\bkell|algus|algab|start|time|\baeg/i, note: /märk|note|kommentaar|comment|kirjeldus/i, name: /klien|client|customer|nimi|name|pealkiri|title/i
+  day: /kuupäev|\bdate|päev|algus|algab|start|\baeg/i, start: /\bkell|algus|algab|start|time|\baeg/i, note: /märk|lisainfo|note|kommentaar|comment|kirjeldus/i, name: /klien|client|customer|nimi|name|pealkiri|title/i
 };
 const wrong = /loodud|created|muudetud|updated|modified|booked on|\bid\b/i;
 export function guessColumns(header, fields) {
   const used = new Set(), result = {};
   for (const field of Object.keys(guesses).filter(name => fields.includes(name))) {
-    const index = header.findIndex((title, i) => !used.has(i) && guesses[field].test(title) && !wrong.test(title) && (field === 'birthDate' || !guesses.birthDate.test(title)));
+    const index = header.findIndex((title, i) => !used.has(i) && guesses[field].test(title) && !wrong.test(title) && !(['firstName', 'lastName'].includes(field) && bothNames.test(title)) && (field === 'birthDate' || !guesses.birthDate.test(title)));
     if (index >= 0) { result[field] = index; used.add(index); }
   }
   return result;
