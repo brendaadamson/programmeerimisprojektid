@@ -10,7 +10,7 @@ import { frenchAddon, serviceGroups } from './service-list.js';
 
 const config = runtimeConfig();
 const db = new DatabaseSync(config.dbPath);
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 const THEMES = ['kirss', 'kohv', 'salvei', 'meri', 'lavendel', 'grafiit'];
 const demoOwnerEmail = 'demo@ajora.test';
 db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON');
@@ -56,6 +56,7 @@ transaction(() => {
   if (version < 9) db.exec(readFileSync(new URL('./migrations/009-employee-photos.sql', import.meta.url), 'utf8'));
   if (version < 10) db.exec(readFileSync(new URL('./migrations/010-employee-prices.sql', import.meta.url), 'utf8'));
   if (version < 11) db.exec(readFileSync(new URL('./migrations/011-service-profile.sql', import.meta.url), 'utf8'));
+  if (version < 12) db.exec(readFileSync(new URL('./migrations/012-employee-regulars.sql', import.meta.url), 'utf8'));
 });
 function requireValue(condition, message, status = 400) {
   if (!condition) throw Object.assign(new Error(message), { status });
@@ -115,9 +116,20 @@ function saveClientProfile(user, body) {
 function createGuest(business, body, publicBooking = false) {
   requireValue(body && typeof body === 'object' && !Array.isArray(body), 'Sisesta kliendi andmed.');
   const email = publicBooking ? emailAddress(body.email) : optionalEmail(body.email);
+  if (publicBooking) {
+    // Kontota tuttav klient saab uue broneeringu oma senisele kaardile, kui nimi, telefon ja e-post on samad.
+    const same = value => String(value ?? '').trim().toLowerCase(), number = value => String(value ?? '').replace(/\D/g, '').replace(/^(00)?372/, '');
+    const known = all(`SELECT u.id,p.firstName,p.lastName,p.phone,p.birthDate FROM users u JOIN guest_clients g ON g.user=u.id JOIN client_profiles p ON p.user=u.id
+      WHERE u.business=? AND u.deleted=0 AND lower(g.email)=lower(?)`, business, email)
+      .find(c => same(c.firstName) === same(body.firstName) && same(c.lastName) === same(body.lastName) && number(c.phone) === number(body.phone));
+    if (known) {
+      if (body.birthDate && !known.birthDate) saveClientProfile(known.id, { ...known, birthDate: body.birthDate });
+      return known.id;
+    }
+  }
   const loginId = randomBytes(24).toString('hex') + '@guest.invalid';
   const client = run("INSERT INTO users(business,email,password,role) VALUES (?,?,?,'client')", business, loginId, '!').lastInsertRowid;
-  saveClientProfile(client, publicBooking ? { firstName: body.firstName, lastName: body.lastName, phone: body.phone } : body);
+  saveClientProfile(client, body);
   run('INSERT INTO guest_clients VALUES (?,?)', client, email);
   return client;
 }
@@ -183,6 +195,14 @@ if (config.demo) transaction(() => {
   })), true);
 });
 
+function setRegular(business, employee, client, regular) {
+  owned('employees', business, employee);
+  if (regular) run('INSERT OR IGNORE INTO employee_regulars VALUES (?,?)', employee, client);
+  else run('DELETE FROM employee_regulars WHERE employee=? AND client=?', employee, client);
+}
+// Teenindaja klient on see, kes on tema püsiklient või kellel on tema juures olnud aeg.
+const isClientOf = (employee, client) => Boolean(one(`SELECT 1 AS yes WHERE EXISTS (SELECT 1 FROM employee_regulars WHERE employee=? AND client=?)
+  OR EXISTS (SELECT 1 FROM bookings WHERE employee=? AND client=? AND status='confirmed')`, employee, client, employee, client));
 function canManageEmployee(user, employee) {
   return user?.role === 'owner' || (user?.role === 'staff' && user.employee === employee);
 }
@@ -328,7 +348,8 @@ const startsAt = booking => { const at = bookingStartAt(booking.day, booking.sta
 const bookingQuery = `SELECT b.*, e.name AS employeeName, s.name AS serviceBase,
     s.name || COALESCE((SELECT ' + ' || group_concat(name, ' + ') FROM booking_addons WHERE booking=b.id), '') AS serviceName,
     CASE WHEN g.user IS NULL THEN u.email ELSE g.email END AS clientEmail,
-    p.firstName || ' ' || p.lastName AS clientName, p.phone AS clientPhone, r.name AS roomName,
+    p.firstName || ' ' || p.lastName AS clientName, p.phone AS clientPhone, p.birthDate AS clientBirthDate, r.name AS roomName,
+    EXISTS (SELECT 1 FROM employee_regulars er WHERE er.employee=b.employee AND er.client=b.client) AS regular,
     (SELECT COALESCE(SUM(cents),0) FROM payments WHERE booking=b.id) AS paidCents
   FROM bookings b JOIN employees e ON e.id=b.employee JOIN services s ON s.id=b.service JOIN users u ON u.id=b.client
   LEFT JOIN guest_clients g ON g.user=u.id LEFT JOIN client_profiles p ON p.user=u.id LEFT JOIN rooms r ON r.id=b.room`;
@@ -629,7 +650,10 @@ async function api(req, res, url) {
       requireValue(!existing, 'See e-post on ettevõttes juba kasutusel.', 409);
       const id = run('INSERT INTO users(business,email,password,role) VALUES (?,?,?,?)',
         business.id, email, passwordHash(password), route === '/api/company' ? 'owner' : 'client').lastInsertRowid;
-      if (route === '/api/register') saveClientProfile(id, body);
+      if (route === '/api/register') {
+        requireValue(body.birthDate, 'Lisa oma sünnikuupäev.');
+        saveClientProfile(id, body);
+      }
       return id;
     });
     const newToken = randomBytes(32).toString('hex');
@@ -763,6 +787,7 @@ async function api(req, res, url) {
     requireValue(user.role === 'client', 'Juurdepääs puudub.', 403);
     return { ettevote: business.name, epost: user.email,
       andmed: one('SELECT firstName,lastName,phone,birthDate FROM client_profiles WHERE user=?', user.id) ?? null,
+      pusiklient: all('SELECT e.name FROM employee_regulars er JOIN employees e ON e.id=er.employee WHERE er.client=? ORDER BY e.name', user.id).map(e => e.name),
       broneeringud: all(bookingQuery + ' WHERE b.client=? ORDER BY b.day,b.start', user.id).map(({ day, start, end, clientEnd, serviceName, employeeName, cents, paidCents, status, visit, note }) =>
         ({ day, start: clockTime(start), end: clockTime(clientEnd ?? end), serviceName, employeeName, cents, paidCents, status, visit, note })) };
   }
@@ -957,13 +982,25 @@ async function api(req, res, url) {
   }
   if (!post && route === '/api/birthdays') {
     requireValue(user.role !== 'client', 'Juurdepääs puudub.', 403);
-    const staffFilter = user.role === 'staff'
-      ? "AND EXISTS (SELECT 1 FROM bookings b WHERE b.business=u.business AND b.client=u.id AND b.employee=? AND b.status='confirmed')"
-      : '';
-    const args = user.role === 'staff' ? [id, user.employee] : [id];
-    return all(`SELECT p.firstName || ' ' || p.lastName AS name, substr(p.birthDate, 6) AS monthDay
-      FROM regular_clients r JOIN users u ON u.id=r.user JOIN client_profiles p ON p.user=u.id
-      WHERE u.business=? AND u.role='client' AND p.birthDate<>'' ${staffFilter} ORDER BY p.firstName, p.lastName`, ...args);
+    // Üks rida iga püsikliendi ja tema teenindaja kohta. Töötaja näeb ainult oma püsikliente.
+    return all(`SELECT r.client,r.employee,e.name AS employeeName,p.firstName,p.firstName || ' ' || p.lastName AS name,p.phone,p.birthDate,
+        CASE WHEN g.user IS NULL THEN u.email ELSE g.email END AS email
+      FROM employee_regulars r JOIN employees e ON e.id=r.employee JOIN users u ON u.id=r.client JOIN client_profiles p ON p.user=u.id LEFT JOIN guest_clients g ON g.user=u.id
+      WHERE u.business=? AND u.deleted=0 AND p.birthDate<>'' ${user.role === 'staff' ? 'AND r.employee=?' : ''} ORDER BY p.firstName,p.lastName,e.id`, ...(user.role === 'staff' ? [id, user.employee] : [id]));
+  }
+  if (!post && route === '/api/clients') {
+    requireValue(user.role !== 'client', 'Juurdepääs puudub.', 403);
+    const only = user.role === 'staff' ? user.employee : null;
+    // Kelle juures klient käib: toimunud külastused ja püsikliendi märge teenindaja kaupa.
+    const links = all(`SELECT x.client,x.employee,e.name,SUM(x.visit) AS visits,MAX(x.day) AS latest,MAX(x.regular) AS regular FROM (
+        SELECT client,employee,day<=? AND visit IS NOT 'noshow' AS visit,CASE WHEN day<=? AND visit IS NOT 'noshow' THEN day END AS day,0 AS regular FROM bookings WHERE business=? AND status='confirmed'
+        UNION ALL SELECT client,employee,0,NULL,1 FROM employee_regulars
+      ) x JOIN employees e ON e.id=x.employee WHERE e.business=? AND (? IS NULL OR x.employee=?) GROUP BY x.client,x.employee ORDER BY regular DESC,visits DESC,e.id`, today(), today(), id, id, only, only);
+    const byClient = Map.groupBy(links, link => link.client);
+    return all(`SELECT u.id,CASE WHEN g.user IS NULL THEN u.email ELSE g.email END AS email,g.user IS NOT NULL AS guest,p.firstName,p.lastName,p.phone,p.birthDate
+      FROM users u LEFT JOIN client_profiles p ON p.user=u.id LEFT JOIN guest_clients g ON g.user=u.id WHERE u.business=? AND u.role='client' AND u.deleted=0`, id)
+      .map(client => { const own = byClient.get(client.id) ?? []; return { ...client, visits: own.reduce((sum, link) => sum + link.visits, 0), links: own.map(({ client: _, ...link }) => link) }; })
+      .filter(client => only === null || client.links.length);
   }
   if (!post && route === '/api/booking-clients') {
     requireValue(user.role !== 'client', 'Juurdepääs puudub.', 403);
@@ -975,6 +1012,8 @@ async function api(req, res, url) {
     const condition = { owner: '', staff: ' AND b.employee=?', client: ' AND b.client=?' }[user.role];
     const args = { owner: [], staff: [user.employee], client: [user.id] }[user.role];
     const bookings = all(bookingQuery + ' WHERE b.business=?' + condition + ' ORDER BY b.day DESC,b.start', id, ...args);
+    // Püsikliendi märge on meeskonna enda info.
+    if (user.role === 'client') for (const booking of bookings) delete booking.regular;
     if (user.role === 'client') for (const booking of bookings) Object.assign(booking, { end: booking.clientEnd ?? booking.end, canChange: canChangeAsClient(booking), startsAt: startsAt(booking) });
     return bookings;
   }
@@ -986,6 +1025,7 @@ async function api(req, res, url) {
       if (managed) {
         if (body.newClient) {
           client = createGuest(id, body.newClient);
+          if (body.regular === true) setRegular(id, body.employee, client, true);
         } else {
           const account = body.clientId
             ? owned('users', id, body.clientId)
@@ -1008,7 +1048,9 @@ async function api(req, res, url) {
     });
   }
   if (post && route === '/api/booking-action') return transaction(() => bookingChanges(id, user, body) ?? {});
-  requireValue(user.role === 'owner', 'Juurdepääs puudub.', 403);
+  // Töötaja haldab oma kliente ise, kõik muu siit edasi on ainult omanikule.
+  const staffAllowed = user.role === 'staff' && ['/api/client', '/api/edit-client', '/api/regular-client'].includes(route);
+  requireValue(user.role === 'owner' || staffAllowed, 'Juurdepääs puudub.', 403);
   if (!post && route === '/api/manage') return {
     services: all('SELECT * FROM services WHERE business=? AND deleted=0 ORDER BY position,id', id),
     addons: all('SELECT * FROM addons WHERE business=? ORDER BY id', id),
@@ -1026,11 +1068,10 @@ async function api(req, res, url) {
     movements: all('SELECT m.*,p.name FROM movements m JOIN products p ON p.id=m.product WHERE p.business=? ORDER BY m.id DESC', id),
     expenses: all('SELECT * FROM expenses WHERE business=? ORDER BY day DESC', id),
     clients: all(`SELECT u.id,CASE WHEN g.user IS NULL THEN u.email ELSE g.email END AS email,
-        g.user IS NOT NULL AS guest,p.firstName,p.lastName,p.phone,p.birthDate,r.user IS NOT NULL AS regular,
+        g.user IS NOT NULL AS guest,p.firstName,p.lastName,p.phone,p.birthDate,EXISTS (SELECT 1 FROM employee_regulars er WHERE er.client=u.id) AS regular,
         COUNT(b.id) AS visits, MAX(b.day) AS latest FROM users u
       LEFT JOIN client_profiles p ON p.user=u.id
       LEFT JOIN guest_clients g ON g.user=u.id
-      LEFT JOIN regular_clients r ON r.user=u.id
       LEFT JOIN bookings b ON b.client=u.id AND b.status='confirmed'
       WHERE u.business=? AND u.role='client' AND u.deleted=0 GROUP BY u.id ORDER BY u.email`, id)
   };
@@ -1045,10 +1086,20 @@ async function api(req, res, url) {
           body.privacy === undefined ? business.privacy : optionalText(body.privacy, 5000), id);
         break;
       }
+      case '/api/client': {
+        const client = createGuest(id, body);
+        // Töötaja lisatud klient on alati tema enda püsiklient, muidu ei näeks ta teda oma nimekirjas.
+        const employee = user.role === 'staff' ? user.employee : body.employee;
+        if (employee) setRegular(id, employee, client, true);
+        return { id: client };
+      }
       case '/api/edit-client': {
         const client = owned('users', id, body.id);
         requireValue(client.role === 'client' && !client.deleted, 'Vali kliendikonto.');
+        requireValue(user.role === 'owner' || isClientOf(user.employee, client.id), 'Saad muuta ainult oma kliente.', 403);
         const guest = one('SELECT email FROM guest_clients WHERE user=?', client.id);
+        // Kliendi konto e-post on ka sisselogimise nimi, seda saab muuta ainult omanik.
+        if (user.role === 'staff' && !guest) body.email = client.email;
         const email = guest ? optionalEmail(body.email) : emailAddress(body.email);
         if (!guest) requireValue(!one('SELECT id FROM users WHERE business=? AND email=? AND id<>?', id, email, client.id),
           'See e-post on ettevõttes juba kasutusel.', 409);
@@ -1077,8 +1128,8 @@ async function api(req, res, url) {
         const client = owned('users', id, body.id);
         requireValue(client.role === 'client' && !client.deleted, 'Vali kliendikonto.');
         requireValue(typeof body.regular === 'boolean', 'Vali püsikliendi staatus.');
-        if (body.regular) run('INSERT OR IGNORE INTO regular_clients VALUES (?)', client.id);
-        else run('DELETE FROM regular_clients WHERE user=?', client.id);
+        requireValue(canManageEmployee(user, body.employee), 'Saad muuta ainult oma püsikliente.', 403);
+        setRegular(id, body.employee, client.id, body.regular);
         break;
       }
       case '/api/reset-link': {
@@ -1096,7 +1147,8 @@ async function api(req, res, url) {
         run("UPDATE client_profiles SET firstName='Kustutatud',lastName='klient',phone='',birthDate='' WHERE user=?", client.id);
         const contactEmail = one('SELECT email FROM guest_clients WHERE user=?', client.id)?.email ?? client.email;
         run('INSERT INTO guest_clients VALUES (?,NULL) ON CONFLICT(user) DO UPDATE SET email=NULL', client.id);
-        for (const table of ['regular_clients', 'sessions', 'password_resets']) run(`DELETE FROM ${table} WHERE user=?`, client.id);
+        run('DELETE FROM employee_regulars WHERE client=?', client.id);
+        for (const table of ['sessions', 'password_resets']) run(`DELETE FROM ${table} WHERE user=?`, client.id);
         run("UPDATE bookings SET note='' WHERE client=?", client.id);
         for (const table of ['booking_emails', 'guest_booking_links']) run(`DELETE FROM ${table} WHERE booking IN (SELECT id FROM bookings WHERE client=?)`, client.id);
         run('DELETE FROM outbox WHERE recipient=?', contactEmail);

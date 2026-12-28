@@ -3,7 +3,8 @@ import { app, esc, icon, openSheet, reloadCatalog, toast, closeSheets, wordmark 
 import { bookingPage, guestPage, myBookingsPage } from './booking.js';
 import { calendarPage, todayPage } from './calendar.js';
 import { personPage, settingsPage } from './settings.js';
-import { clientsPage, reportsPage, stockPage } from './business.js';
+import { reportsPage, stockPage } from './business.js';
+import { clientsPage } from './clients.js';
 import { accountPage, forgotPage, logout, privacyPage, profilePage, resetPage } from './account.js';
 
 const main = document.querySelector('#view');
@@ -12,13 +13,13 @@ const open = { book: bookingPage, privacy: privacyPage };
 const pages = {
   guest: { ...open, account: accountPage, forgot: forgotPage },
   client: { ...open, bookings: myBookingsPage, profile: profilePage },
-  staff: { ...open, today: todayPage, calendar: calendarPage, person: personPage, profile: profilePage },
+  staff: { ...open, today: todayPage, calendar: calendarPage, clients: clientsPage, person: personPage, profile: profilePage },
   owner: { ...open, today: todayPage, calendar: calendarPage, clients: clientsPage, stock: stockPage, reports: reportsPage, settings: settingsPage, person: personPage, profile: profilePage }
 };
 const menus = {
   guest: [['book', 'Broneeri', 'calendar'], ['account', 'Logi sisse', 'account']],
   client: [['book', 'Broneeri', 'plus'], ['bookings', 'Minu ajad', 'calendar'], ['profile', 'Minu andmed', 'account']],
-  staff: [['today', 'Täna', 'today'], ['calendar', 'Kalender', 'calendar'], ['person', 'Minu profiil', 'clients'], ['profile', 'Konto', 'account']],
+  staff: [['today', 'Täna', 'today'], ['calendar', 'Kalender', 'calendar'], ['clients', 'Kliendid', 'clients'], ['person', 'Minu profiil', 'account'], ['profile', 'Konto', 'settings']],
   owner: [['today', 'Täna', 'today'], ['calendar', 'Kalender', 'calendar'], ['clients', 'Kliendid', 'clients'], ['stock', 'Ladu', 'stock'], ['reports', 'Aruanded', 'reports'], ['settings', 'Seaded', 'settings'], ['person', 'Minu profiil', 'clients'], ['profile', 'Konto', 'account']]
 };
 const oldLinks = { bookings: 'calendar', manage: 'settings', calendarSettings: 'person' };

@@ -1,47 +1,7 @@
-// Omaniku igapäevased lehed: kliendid, ladu ja aruanded.
-import { app, api, price, ask, check, count, dateField, dateLabel, download, esc, euros, field, formEnd, icon, initials, money, monthName, number, onClick, onSubmit, openSheet, options, pageHead, refresh, table, time, toast, toCents, tone } from './core.js';
-import { newBooking } from './calendar.js';
-import { bindResetLinks } from './settings.js';
+// Omaniku igapäevased lehed: ladu ja aruanded.
+import { app, api, price, check, count, dateField, dateLabel, download, esc, euros, field, formEnd, icon, money, monthName, number, onClick, onSubmit, openSheet, options, pageHead, refresh, table, toast, toCents } from './core.js';
 
 const movementNames = { purchase: 'Ost', sale: 'Müük', consumption: 'Teenuse kulu', count: 'Inventuur' };
-let clientSearch = '';
-
-export async function clientsPage(root, current) {
-  const [{ clients }, bookings] = await Promise.all([api('manage'), api('bookings')]);
-  if (!current()) return;
-  const name = c => c.firstName ? `${c.firstName} ${c.lastName}` : c.email ?? 'Nimeta klient';
-  clients.sort((a, b) => name(a).localeCompare(name(b), 'et'));
-  root.innerHTML = pageHead('Kliendid') + (clients.length ? `<label class="field search"><span class="sr">Otsi klienti</span><input type="search" placeholder="Otsi nime, telefoni või e-posti järgi" value="${esc(clientSearch)}"></label><ul class="rows" id="list"></ul>` : '<p class="empty">Kliendid ilmuvad siia pärast esimest broneeringut.</p>');
-  if (!clients.length) return;
-  const input = root.querySelector('[type="search"]');
-  const draw = () => {
-    clientSearch = input.value;
-    const text = clientSearch.trim().toLowerCase();
-    const found = clients.filter(c => `${name(c)} ${c.phone ?? ''} ${c.email ?? ''}`.toLowerCase().includes(text));
-    root.querySelector('#list').innerHTML = found.slice(0, 200).map(c => `<li><button type="button" class="row-button" data-client="${c.id}"><span class="avatar ${tone(c.id)}">${esc(initials(name(c)))}</span><span><strong>${esc(name(c))}</strong><small>${esc(c.phone ?? '')}</small></span>${c.regular ? '<span class="badge brand">Püsiklient</span>' : ''}<small>${count(c.visits, 'külastus', 'külastust')}</small></button></li>`).join('') || '<li class="empty">Sellist klienti ei leitud.</li>';
-    onClick(root, '[data-client]', button => open(clients.find(c => c.id === Number(button.dataset.client))));
-  };
-  input.addEventListener('input', draw);
-  draw();
-  function open(c) {
-    const history = bookings.filter(b => b.client === c.id);
-    const sheet = openSheet(name(c), `<div class="contacts">${c.phone ? `<a href="tel:${esc(c.phone.replace(/[^+\d]/g, ''))}">${icon('phone')}${esc(c.phone)}</a>` : ''}${c.email ? `<a href="mailto:${esc(c.email)}">${icon('mail')}${esc(c.email)}</a>` : ''}</div>
-      <div class="form-actions"><button type="button" data-book>${icon('plus')}Uus broneering</button><button type="button" class="secondary" data-regular>${c.regular ? 'Eemalda püsikliendi märge' : 'Märgi püsikliendiks'}</button></div>
-      <h3>Ajalugu</h3>${history.length ? `<ul class="rows">${history.slice(0, 30).map(b => `<li><span><strong>${esc(b.serviceName)}</strong><small>${dateLabel(b.day)} kell ${time(b.start)}, ${esc(b.employeeName)}</small></span><small>${b.status === 'cancelled' ? 'Tühistatud' : b.visit === 'noshow' ? 'Ei ilmunud' : price(b)}</small></li>`).join('')}</ul>` : '<p class="empty">Broneeringuid pole.</p>'}
-      <details><summary>Muuda andmeid</summary><form class="stack"><div class="pair">${field('firstName', 'Eesnimi', c.firstName, { attrs: 'maxlength="100"' })}${field('lastName', 'Perekonnanimi', c.lastName, { attrs: 'maxlength="100"' })}</div>
-        ${field('phone', 'Telefon', c.phone, { type: 'tel', attrs: 'maxlength="32"' })}${field('email', 'E-post', c.email, { type: 'email', required: !c.guest, attrs: 'maxlength="254"' })}${dateField('birthDate', 'Sünnikuupäev', { value: c.birthDate ?? '', min: '1900-01-01', max: app.catalog.today, required: false })}${formEnd('Salvesta andmed')}</form></details>
-      <div class="sheet-foot">${c.guest ? '' : `<button type="button" class="secondary" data-reset="${c.id}">Loo uue parooli link</button>`}<button type="button" class="quiet danger-text" data-erase>Kustuta kliendi andmed</button></div>`);
-    onClick(sheet, '[data-book]', () => { sheet.close(); return newBooking({ client: c.id }); });
-    onClick(sheet, '[data-regular]', async () => { await api('regular-client', { id: c.id, regular: !c.regular }); sheet.close(); await refresh('Salvestatud.'); });
-    onSubmit(sheet.querySelector('form'), async ({ firstName, lastName, phone, email, birthDate }) => { await api('edit-client', { id: c.id, firstName, lastName, phone, email, birthDate }); sheet.close(); await refresh('Kliendi andmed on salvestatud.'); });
-    onClick(sheet, '[data-erase]', async () => {
-      if (!await ask('Kas kustutad kliendi andmed?', `${name(c)}: nimi, kontaktid ja konto kustutatakse jäädavalt. Broneeringud jäävad aruandesse ilma nimeta.`, 'Kustuta andmed')) return;
-      await api('delete-client', { id: c.id }); sheet.close(); await refresh('Kliendi andmed on kustutatud.');
-    });
-    bindResetLinks(sheet);
-  }
-}
-
 export async function stockPage(root, current, [tab = 'products']) {
   const { products, suppliers, movements } = await api('manage');
   if (!current()) return;

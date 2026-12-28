@@ -2,8 +2,8 @@
 import { app, api, contactLines, dateField, download, esc, field, formEnd, onClick, onSubmit, pageHead, refresh, reloadCatalog, toast } from './core.js';
 
 const newPassword = (label = 'Parool') => field('password', label, '', { type: 'password', attrs: 'minlength="10" maxlength="128" autocomplete="new-password"', hint: 'Vähemalt 10 märki.' });
-const profileFields = (p = {}) => `<div class="pair">${field('firstName', 'Eesnimi', p.firstName, { attrs: 'autocomplete="given-name" maxlength="100"' })}${field('lastName', 'Perekonnanimi', p.lastName, { attrs: 'autocomplete="family-name" maxlength="100"' })}</div>
-  ${field('phone', 'Telefon', p.phone, { type: 'tel', attrs: 'autocomplete="tel" maxlength="32"' })}${dateField('birthDate', 'Sünnikuupäev', { value: p.birthDate ?? '', min: '1900-01-01', max: app.catalog.today, required: false })}`;
+const profileFields = (p = {}, birthday = false) => `<div class="pair">${field('firstName', 'Eesnimi', p.firstName, { attrs: 'autocomplete="given-name" maxlength="100"' })}${field('lastName', 'Perekonnanimi', p.lastName, { attrs: 'autocomplete="family-name" maxlength="100"' })}</div>
+  ${field('phone', 'Telefon', p.phone, { type: 'tel', attrs: 'autocomplete="tel" maxlength="32"' })}${dateField('birthDate', 'Sünnikuupäev', { value: p.birthDate ?? '', min: '1900-01-01', max: app.catalog.today, required: birthday })}`;
 
 async function enter(action, values) {
   const { slug } = await api(action, { slug: app.slug, ...values });
@@ -24,7 +24,7 @@ export function accountPage(root) {
   }
   root.innerHTML = pageHead('Logi sisse') + `<div class="cards"><section class="panel"><form id="login" class="stack">${field('email', 'E-post', '', { type: 'email', attrs: 'autocomplete="username"' })}${field('password', 'Parool', '', { type: 'password', attrs: 'autocomplete="current-password"' })}${formEnd('Logi sisse', '<a href="#forgot">Unustasid parooli?</a>')}</form>
       ${demo ? '<p class="note">Näidiskonto: demo@ajora.test. Parooli kuvas Terminal demo esimesel käivitamisel.</p>' : ''}</section>
-    <section class="panel"><h2>Uus klient?</h2><p>Kontoga näed kõiki oma aegu ega pea andmeid uuesti sisestama. Broneerida saad ka <a href="#book">ilma kontota</a>.</p><details><summary>Loo kliendikonto</summary><form id="register" class="stack">${profileFields()}${field('email', 'E-post', '', { type: 'email', attrs: 'autocomplete="email" maxlength="254"' })}${newPassword()}${formEnd('Loo konto')}</form></details>
+    <section class="panel"><h2>Uus klient?</h2><p>Kontoga näed kõiki oma aegu ega pea andmeid uuesti sisestama. Broneerida saad ka <a href="#book">ilma kontota</a>.</p><details><summary>Loo kliendikonto</summary><form id="register" class="stack">${profileFields({}, true)}<p class="muted">Sünnikuupäeva küsime selleks, et saaksime sind õigel päeval meeles pidada.</p>${field('email', 'E-post', '', { type: 'email', attrs: 'autocomplete="email" maxlength="254"' })}${newPassword()}${formEnd('Loo konto')}</form></details>
       ${signup ? `<details><summary>Lisa uus ettevõte</summary>${companyForm()}</details>` : ''}</section></div>`;
   onSubmit(root.querySelector('#login'), v => enter('login', v));
   onSubmit(root.querySelector('#register'), v => enter('register', v));
@@ -78,6 +78,6 @@ export function forgotPage(root) {
 }
 export function privacyPage(root) {
   const { name, privacy } = app.catalog.business;
-  root.innerHTML = pageHead('Sinu andmed') + `<section class="panel prose"><h2>Mida me salvestame</h2><p>Broneerimiseks salvestab ${esc(name)} sinu nime, telefoni, e-posti, broneeringud ja märkused, mille ise lisad. Sünnikuupäeva lisamine on vabatahtlik.</p><p>Andmeid näevad ettevõtte omanik ja töötajad. Broneeringu teated saadetakse sinu e-postile.</p>
+  root.innerHTML = pageHead('Sinu andmed') + `<section class="panel prose"><h2>Mida me salvestame</h2><p>Broneerimiseks salvestab ${esc(name)} sinu nime, telefoni, e-posti, broneeringud ja märkused, mille ise lisad. Konto loomisel küsime ka sünnikuupäeva. Ilma kontota broneerides on see vabatahtlik.</p><p>Teenindaja võib märkida sind oma püsikliendiks. Siis näeb ta sinu sünnipäeva oma kalendris, et sind meeles pidada. Kui sa seda ei soovi, anna meile teada.</p><p>Andmeid näevad ettevõtte omanik ja töötajad. Broneeringu teated saadetakse sinu e-postile.</p>
     <p>AJORA kasutab ühte küpsist, mis hoiab sind sisse logituna. Jälgimisküpsiseid ei ole.</p>${privacy ? `<h2>Lisainfo</h2><p class="lines">${esc(privacy)}</p>` : ''}<h2>Küsimused ja kustutamine</h2><div class="contacts">${contactLines() || '<p>Pöördu otse ettevõtte poole.</p>'}</div></section>`;
 }

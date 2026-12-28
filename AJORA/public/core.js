@@ -51,7 +51,17 @@ export const monthName = month => `${months[Number(month.slice(5, 7)) - 1]} ${mo
 export const count = (number, one, many) => `${number} ${number === 1 ? one : many}`;
 export { dateLabel, calendarDate, addCalendarDays, mondayOf, dateValue, mountDates };
 
+// Järgmine sünnipäev alates antud päevast. 29. veebruari sünnipäev on tavalisel aastal 28. veebruaril.
+export function nextBirthday(birthDate, from) {
+  for (let year = Number(from.slice(0, 4)); ; year++) {
+    let day = `${year}-${birthDate.slice(5)}`;
+    if (day.endsWith('02-29') && calendarDate(`${year}-03-01`) - calendarDate(`${year}-02-28`) === 86400000) day = `${year}-02-28`;
+    if (day >= from) return day;
+  }
+}
+
 const icons = {
+  cake: '<path d="M4.500 20v-6.500a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2V20M3 20h18M4.500 15.500c1.300 1.300 2.500 1.300 3.750 0 1.250 1.300 2.500 1.300 3.750 0 1.250 1.300 2.500 1.300 3.750 0 1.250 1.300 2.450 1.300 3.750 0M12 11.500V8M12 5.500c-1-1 0-2.500 0-2.500s1 1.500 0 2.500z"/>',
   today: '<path d="M4 11.5 12 5l8 6.500V20H4z"/><path d="M10 20v-5h4v5"/>', calendar: '<rect x="4" y="5.500" width="16" height="14.500" rx="2"/><path d="M4 10h16M8.500 3.500v4M15.500 3.500v4"/>',
   clients: '<circle cx="9" cy="8.500" r="3.500"/><path d="M3 19.500c.6-3.500 3-5 6-5s5.400 1.500 6 5M16 5.500a3.200 3.200 0 0 1 0 6M17.500 14.800c2 .6 3.200 2.200 3.500 4.700"/>',
   stock: '<path d="m12 3.500 8 4v9l-8 4-8-4v-9z"/><path d="m4 7.500 8 4 8-4M12 11.500v9"/>', reports: '<path d="M4 20h16M7 16.500v-5M12 16.500V6M17 16.500v-8"/>',

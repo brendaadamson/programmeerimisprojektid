@@ -61,7 +61,7 @@ test('passwords, rooms, payments, stock and client data', { timeout: 20000 }, as
   for (const employee of [1, 2]) await ok(owner('hours', { employee, weekday: 1, start: 540, end: 1020 }));
   await ok(owner('staff-account', { employee: 1, email: 'staff@example.test', password }));
   await ok(staff('login', { slug: 'proov', email: 'staff@example.test', password }));
-  await ok(account('register', { slug: 'proov', email: 'client@example.test', password, firstName: 'Klient', lastName: 'Kontoga', phone: '+1 202 555 0101' }));
+  await ok(account('register', { slug: 'proov', email: 'client@example.test', password, firstName: 'Klient', lastName: 'Kontoga', phone: '+1 202 555 0101', birthDate: '1990-05-17' }));
   const today = '2027-01-04', later = '2027-01-11';
   const contact = { firstName: 'Külaline', lastName: 'Test', email: 'guest@example.test', phone: '+1 202 555 0100' };
   const slots = (service, employee, day = later) => ok(visitor(`slots?service=${service}&employee=${employee}&day=${day}`));
@@ -374,6 +374,34 @@ test('passwords, rooms, payments, stock and client data', { timeout: 20000 }, as
     await ok(owner('my-employee', { employee: 2 }));
     assert.equal((await ok(owner('catalog'))).user.employee, 2);
     assert.equal((await owner('manage')).status, 200);
+  });
+
+  await t.test('regular clients belong to an employee and only that employee sees their birthdays', async () => {
+    const contact = { firstName: 'Püsi', lastName: 'Klient', phone: '+372 5555 0199', birthDate: '1992-02-29' };
+    await status(visitor('clients'), 401);
+    await status(visitor('client', contact), 401);
+    // Kontoga registreerimisel on sünnikuupäev kohustuslik.
+    await status(visitor('register', { slug: 'proov', email: 'puudu@example.test', password, firstName: 'A', lastName: 'B', phone: '+372 5555 0198' }), 400);
+    const { id: own } = await ok(staff('client', { ...contact, employee: 1 }));
+    const staffEmployee = (await ok(staff('catalog'))).user.employee, other = staffEmployee === 1 ? 2 : 1;
+    assert.deepEqual((await ok(staff('clients'))).find(c => c.id === own).links.map(l => [l.employee, l.regular]), [[staffEmployee, 1]]);
+    const { id: foreign } = await ok(owner('client', { ...contact, firstName: 'Teise', phone: '+372 5555 0197', employee: other }));
+    assert.deepEqual((await ok(staff('birthdays'))).map(b => b.client), [own]);
+    assert.deepEqual((await ok(owner('birthdays'))).map(b => [b.client, b.employee]).sort(), [[own, staffEmployee], [foreign, other]].sort());
+    assert.ok(!(await ok(staff('clients'))).some(c => c.id === foreign));
+    await status(staff('regular-client', { id: own, employee: other, regular: true }), 403);
+    await status(staff('edit-client', { ...contact, id: foreign, email: '' }), 403);
+    await status(staff('delete-client', { id: own }), 403);
+    await status(staff('manage'), 403);
+    await status(rival('regular-client', { id: own, employee: 1, regular: true }), 404);
+    await ok(staff('edit-client', { ...contact, id: own, email: '', birthDate: '1992-03-01' }));
+    assert.equal((await ok(staff('birthdays')))[0].birthDate, '1992-03-01');
+    await ok(owner('regular-client', { id: own, employee: other, regular: true }));
+    assert.equal((await ok(owner('birthdays'))).filter(b => b.client === own).length, 2);
+    await ok(staff('regular-client', { id: own, employee: staffEmployee, regular: false }));
+    assert.deepEqual(await ok(staff('birthdays')), []);
+    for (const id of [own, foreign]) await ok(owner('delete-client', { id }));
+    assert.deepEqual(await ok(owner('birthdays')), []);
   });
 
   await t.test('theme and logo accept only safe values', async () => {

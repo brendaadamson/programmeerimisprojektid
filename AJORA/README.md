@@ -98,6 +98,15 @@ Foto lisab omanik inimese lehel või töötaja ise lehel **Minu profiil**. Pilt 
 
 Päevavaates on iga inimese nime all tema tööaeg, nädalavaates iga päeva all tööl olijad ja kuuvaates tööaeg või tööl olijate arv. Tööaeg on hele, paus viirutatud ja muu aeg hall. Halli aega saab meeskond ikka broneeringuid panna.
 
+## Püsikliendid ja sünnipäevad
+
+- Püsiklient on kindla teenindaja püsiklient. Sama klient võib olla mitme teenindaja püsiklient.
+- Lehel **Kliendid** näeb teenindaja ainult enda juures käivaid kliente ja oma püsikliente. Omanik näeb kõiki ja saab valida, kelle kliente vaadata.
+- Püsikliendiks saab märkida kliendi aknas, broneeringu aknas või uut klienti lisades.
+- Püsikliendi sünnipäev on selle teenindaja kalendris ja lehel **Täna** (nädal ette). Sünnipäeval klõpsates saab saata õnnesoovi.
+- Konto loomisel on sünnikuupäev kohustuslik. Kontota broneerides on see vabatahtlik ja meeskond saab märkida, et klient ei soovi seda öelda.
+- Kontota klient, kes broneerib sama nime, telefoni ja e-postiga uuesti, jääb samale kliendikaardile.
+
 ## Teenused, lisavalikud ja hinnad
 
 - **Seaded → Teenused → Lisa valmis nimekiri** lisab ilusalongi teenused failist `service-list.js`. Kestused on esialgsed hinnangud ja hinnad määrab omanik.
@@ -177,7 +186,8 @@ Olemasolev kohalik `ajora.sqlite` võib sisaldada varasema demo näidisomaniku k
 | `public/core.js` | Ühised vormid, aknad ja päringud |
 | `public/booking.js`, `time-picker.js` | Kliendi broneerimine ja vaba aja valik |
 | `public/calendar.js` | Leht Täna, kalender ja broneeringu aken |
-| `public/settings.js`, `business.js`, `account.js` | Seaded, kliendid, ladu, aruanded ja kontod |
+| `public/clients.js` | Kliendid, püsikliendid ja sünnipäevad |
+| `public/settings.js`, `business.js`, `account.js` | Seaded, ladu, aruanded ja kontod |
 | `public/style.css` | Kujundus ja värviteemad. Kiri on DM Sans (litsents SIL OFL 1.1) |
 | `logi.md` | Projekti arenduslogi |
 

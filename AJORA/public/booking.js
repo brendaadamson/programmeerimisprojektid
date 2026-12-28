@@ -1,5 +1,5 @@
 // Kliendi vaated: broneerimine sammudena, külalise broneering ja „Minu ajad“.
-import { app, api, addonOffer, avatar, durationOf, offer, priceOf, area, ask, byCategory, check, checkedIds, price, contactLines, count, dateLabel, download, duration, esc, field, formEnd, icon, longDate, money, onClick, onSubmit, openSheet, options, pageHead, refresh, time, toast, tone } from './core.js';
+import { dateField, app, api, addonOffer, avatar, durationOf, offer, priceOf, area, ask, byCategory, check, checkedIds, price, contactLines, count, dateLabel, download, duration, esc, field, formEnd, icon, longDate, money, onClick, onSubmit, openSheet, options, pageHead, refresh, time, toast, tone } from './core.js';
 import { timePicker } from './time-picker.js';
 
 const draft = { service: null, employee: 0, slot: null, addons: [], contact: {} };
@@ -105,7 +105,8 @@ export function bookingPage(view) {
       ${user ? `<label class="field"><span>Korda iga nädal</span><select name="repeats">${options([[1, 'Ei korda'], ...Array.from({ length: 11 }, (_, i) => [i + 2, `${i + 2} nädalat järjest`])])}</select></label>` : `
       <div class="pair">${field('firstName', 'Eesnimi', contact.firstName, { attrs: 'autocomplete="given-name" maxlength="100"' })}${field('lastName', 'Perekonnanimi', contact.lastName, { attrs: 'autocomplete="family-name" maxlength="100"' })}</div>
       ${field('phone', 'Telefon', contact.phone, { type: 'tel', attrs: 'autocomplete="tel" maxlength="32"' })}
-      ${field('email', 'E-post', contact.email, { type: 'email', attrs: 'autocomplete="email" maxlength="254"' })}`}
+      ${field('email', 'E-post', contact.email, { type: 'email', attrs: 'autocomplete="email" maxlength="254"' })}
+      ${dateField('birthDate', 'Sünnikuupäev', { value: contact.birthDate ?? '', min: '1900-01-01', max: app.catalog.today, required: false })}`}
       ${area('note', 'Märkus spetsialistile', contact.note, { rows: 2 })}
       ${formEnd('Kinnita broneering')}
       <p class="muted">Aega saad muuta või tühistada kuni 24 tundi enne algust. <a href="#privacy">Kuidas sinu andmeid kasutatakse?</a></p>
@@ -122,8 +123,8 @@ export function bookingPage(view) {
           location.hash = 'bookings';
           toast(total === 1 ? 'Broneering on kinnitatud.' : `Kinnitatud on ${total} broneeringut.`);
         } else {
-          const { firstName, lastName, email, phone } = values;
-          const { link } = await api('guest-book', { ...selection, contact: { firstName, lastName, email, phone } });
+          const { firstName, lastName, email, phone, birthDate } = values;
+          const { link } = await api('guest-book', { ...selection, contact: { firstName, lastName, email, phone, birthDate } });
           Object.assign(draft, { service: null, employee: 0, slot: null, addons: [], contact: {} });
           history.pushState(null, '', link);
           await app.render();

@@ -161,3 +161,16 @@
 ### AI kasutamine
 
 - Soovi andsin mina, koodi kirjutas Claude.
+
+## 28.12.2026 – püsikliendid ja sünnipäevad, versioon 2.6
+
+### Tehtud tegevused
+
+- Igal teenindajal on oma püsikliendid ja klientide leht. Omanik näeb, kelle juures keegi käib.
+- Püsikliendi sünnipäev ilmub tema teenindaja kalendrisse ja lehele Täna. Sealt saab saata õnnesoovi.
+- Konto loomisel küsitakse sünnikuupäeva ja andmekaitse leht selgitab, miks seda vaja on.
+- Andmebaasi uuendab migratsioon `012-employee-regulars.sql`. Lisandus test, et teenindaja näeb ainult oma kliente ja sünnipäevi.
+
+### AI kasutamine
+
+- Idee ja soovid andsin mina, koodi ja testid kirjutas Claude.
