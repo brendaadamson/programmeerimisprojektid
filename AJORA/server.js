@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
 import { bookingStartAt, canChangeAsClient, DAY_MS, localNow, today } from './booking-time.js';
 import { dateLabel } from './public/date-format.js';
@@ -271,6 +272,84 @@ function insertBooking(business, service, employee, client, day, start, note = '
     business, employee, service.id, client, day, start, end, cents, roomFinder(business, service.id, employee, day)(start, end) ?? null, optionalText(note, 500), priced, clientEnd).lastInsertRowid;
   for (const addon of addons) run('INSERT INTO booking_addons(booking,name,minutes,cents) VALUES (?,?,?,?)', booking, addon.name, addon.minutes, addon.cents);
   return booking;
+}
+// Toob üle teise süsteemi kliendid või ajad. Sama faili teist korda lisades midagi ei kahekordistu.
+function importRows(business, { kind, rows, regular }) {
+  requireValue(['clients', 'bookings'].includes(kind) && Array.isArray(rows) && rows.length > 0 && rows.length <= 20000, 'Korraga saab üle tuua kuni 20 000 rida.');
+  if (regular) owned('employees', business, regular);
+  const sum = { added: 0, known: 0, updated: 0, dropped: 0, newClients: 0, future: 0, overlaps: 0 };
+  // Vigane telefon või e-post ei takista inimest lisamast, see väli jääb tühjaks.
+  const soft = (value, read) => { if (!value) return ''; try { return read(value); } catch { sum.dropped++; return ''; } };
+  const plain = value => String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const digits = value => String(value ?? '').replace(/\D/g, '').replace(/^(00)?372(?=\d{7})/, '');
+  const byName = Map.groupBy(all(`SELECT u.id,u.email AS login,g.user IS NOT NULL AS guest,g.email,p.firstName,p.lastName,p.phone,p.birthDate FROM users u JOIN client_profiles p ON p.user=u.id LEFT JOIN guest_clients g ON g.user=u.id
+    WHERE u.business=? AND u.role='client' AND u.deleted=0`, business).map(c => ({ ...c, email: c.guest ? c.email ?? '' : c.login })), c => plain(`${c.firstName} ${c.lastName}`));
+  const isRegular = new Set(all('SELECT client FROM employee_regulars WHERE employee=?', regular || 0).map(row => row.client));
+  function clientFor(row) {
+    const firstName = optionalText(row.firstName, 100) || 'Nimeta', lastName = optionalText(row.lastName, 100) || (row.firstName ? '' : 'klient');
+    const phone = soft(row.phone, phoneNumber), email = soft(row.email, emailAddress);
+    const birthDate = soft(row.birthDate, value => { requireValue(date(value) <= today() && value >= '1900-01-01', ''); return value; });
+    const key = plain(`${firstName} ${lastName}`), list = byName.get(key) ?? [];
+    // Sama inimene: nimi klapib ja telefon või e-post on sama või ühel poolel puudu. Kahe nimekaimu vahel ei arvata.
+    const fits = list.filter(c => phone && digits(c.phone) === digits(phone) || email && plain(c.email) === email);
+    const loose = list.filter(c => !(phone && c.phone) && !(email && c.email));
+    let client = fits[0] ?? (loose.length === 1 && (list.length === 1 || !phone && !email) ? loose[0] : null);
+    const isNew = !client;
+    let changed = false;
+    if (isNew) {
+      const id = run("INSERT INTO users(business,email,password,role) VALUES (?,?,'!','client')", business, randomBytes(24).toString('hex') + '@guest.invalid').lastInsertRowid;
+      run('INSERT INTO client_profiles(user,firstName,lastName,phone,birthDate) VALUES (?,?,?,?,?)', id, firstName, lastName, phone, birthDate);
+      run('INSERT INTO guest_clients VALUES (?,?)', id, email || null);
+      client = { id, guest: 1, firstName, lastName, phone, email, birthDate };
+      byName.set(key, [...list, client]);
+    } else {
+      // Olemasolevaid andmeid ei kirjutata üle, täidetakse ainult tühjad väljad.
+      if (phone && !client.phone || birthDate && !client.birthDate) {
+        client.phone ||= phone; client.birthDate ||= birthDate; changed = true;
+        run('UPDATE client_profiles SET phone=?,birthDate=? WHERE user=?', client.phone, client.birthDate, client.id);
+      }
+      if (email && client.guest && !client.email) { client.email = email; changed = true; run('UPDATE guest_clients SET email=? WHERE user=?', email, client.id); }
+    }
+    return { id: client.id, isNew, changed };
+  }
+  if (kind === 'clients') {
+    for (const row of rows) {
+      requireValue(row && typeof row === 'object', 'Vigane rida.');
+      const client = clientFor(row);
+      if (regular && !isRegular.has(client.id)) { setRegular(business, regular, client.id, true); isRegular.add(client.id); client.changed = true; }
+      if (client.isNew) sum.added++; else { sum.known++; if (client.changed) sum.updated++; }
+    }
+    return sum;
+  }
+  const currentDay = today(), services = new Map(), people = new Set();
+  // Vana teenuse nimi jääb alles peidetud teenusena, mida klient valida ei saa.
+  const oldService = (name, minutes) => {
+    const key = plain(name);
+    if (!services.has(key)) services.set(key, all('SELECT id,name FROM services WHERE business=? AND deleted=0', business).find(s => plain(s.name) === key)?.id
+      ?? run('INSERT INTO services(name,minutes,cents,priced,active,category,business,position) VALUES (?,?,0,0,0,?,?,(SELECT COALESCE(MAX(position),0)+1 FROM services WHERE business=?))', name, Math.min(720, Math.max(5, minutes)), 'Vanast süsteemist', business, business).lastInsertRowid);
+    return services.get(key);
+  };
+  for (const row of rows) {
+    requireValue(row && typeof row === 'object', 'Vigane rida.');
+    const day = date(row.day), start = integer(row.start, 0, 1439);
+    requireValue(day >= '2000-01-01' && day <= '2100-01-01', `Kontrolli kuupäeva ${dateLabel(day)}.`);
+    if (!people.has(row.employee)) { owned('employees', business, row.employee); people.add(row.employee); }
+    const service = serviceBy(business, row.service || oldService(optionalText(row.serviceName, 100) || 'Broneering', row.end ? row.end - start : 60), row.employee);
+    const end = row.end == null ? Math.min(1440, start + service.work) : integer(row.end, start + 1, 1440);
+    const client = clientFor(row);
+    if (client.isNew) sum.newClients++;
+    if (one("SELECT 1 FROM bookings WHERE business=? AND employee=? AND client=? AND day=? AND start=? AND status='confirmed'", business, row.employee, client.id, day, start)) { sum.known++; continue; }
+    const past = day < currentDay, clash = !past && one("SELECT 1 FROM bookings WHERE business=? AND employee=? AND day=? AND status='confirmed' AND start<? AND end>?", business, row.employee, day, end, start);
+    const cents = row.cents == null ? service.cents : integer(row.cents, 0, 10000000), priced = row.cents == null ? service.priced : 1;
+    // Möödunud aeg on ajalugu: külastus toimus ja selle raha AJORA aruannetesse ei lisata.
+    run('INSERT INTO bookings(business,employee,service,client,day,start,end,cents,priced,room,note,visit,paid) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)', business, row.employee, service.id, client.id, day, start, end, cents, priced,
+      past ? null : roomFinder(business, service.id, row.employee, day)(start, end) ?? null, optionalText(row.note, 500), row.noshow === true && past ? 'noshow' : past ? 'done' : null, Number(past));
+    run('INSERT OR IGNORE INTO assignments(employee,service) SELECT ?,id FROM services WHERE id=? AND active=0', row.employee, service.id);
+    sum.added++;
+    if (!past) sum.future++;
+    if (clash) sum.overlaps++;
+  }
+  return sum;
 }
 // Meeskonna aegade vahemik, kui tööaega pole määratud: kella 6–23.
 const TEAM_RANGE = { start: 360, end: 1380 };
@@ -618,7 +697,7 @@ async function api(req, res, url) {
   const post = req.method === 'POST';
   requireValue(post || req.method === 'GET', 'Meetod ei ole toetatud.', 405);
   if (post) requireValue(req.headers['content-type']?.split(';')[0] === 'application/json', 'Vajalik on JSON-päring.', 415);
-  const body = post ? await bodyOf(req, ['/api/branding', '/api/employee-photo'].includes(route) ? 300000 : undefined) : {};
+  const body = post ? await bodyOf(req, route === '/api/import' ? 8_000_000 : ['/api/branding', '/api/employee-photo'].includes(route) ? 300000 : undefined) : {};
   if (post && route === '/api/logout') {
     if (token) run('DELETE FROM sessions WHERE token=?', tokenHash(token));
     res.setHeader('Set-Cookie', cookie('', 0));
@@ -1076,6 +1155,20 @@ async function api(req, res, url) {
       WHERE u.business=? AND u.role='client' AND u.deleted=0 GROUP BY u.id ORDER BY u.email`, id)
   };
   requireValue(post, 'Lehte ei leitud.', 404);
+  if (route === '/api/import') {
+    // Eelvaade teeb kõik läbi ja võtab siis tagasi, nii on numbrid täpselt samad.
+    const undo = new Error('eelvaade');
+    let sum;
+    if (body.preview !== true) {
+      try {
+        const folder = process.env.AJORA_BACKUP_DIR || 'backups';
+        mkdirSync(folder, { recursive: true, mode: 0o700 });
+        db.prepare('VACUUM INTO ?').run(join(folder, `enne-toomist-${new Date().toISOString().slice(0, 23).replace(/[:T.]/g, '-')}.sqlite`));
+      } catch (error) { console.error(error); requireValue(false, 'Varukoopiat ei saanud teha, seega ei lisatud midagi. Kontrolli kausta „backups“.', 500); }
+    }
+    try { transaction(() => { sum = importRows(id, body); if (body.preview === true) throw undo; }); } catch (error) { if (error !== undo) throw error; }
+    return sum;
+  }
   return transaction(() => {
     switch (route) {
       case '/api/business-address': {

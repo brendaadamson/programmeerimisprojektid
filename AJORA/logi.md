@@ -184,3 +184,15 @@
 ### AI kasutamine
 
 - Soovi andsin mina, koodi kirjutas Claude.
+
+## 28.12.2026 – päis ja andmete ületoomine, versioon 2.8
+
+### Tehtud tegevused
+
+- Menüü on jälle lehe ülaosas AJORA varasema kujundusega.
+- Omanik saab tuua kliendid ja kalendri ajad üle Exceli, CSV- või kalendrifailist. Enne lisamist näeb eelvaadet ja tehakse varukoopia.
+- Lisandusid testid failide lugemise ja ületoomise kohta. Proovimiseks kasutati väljamõeldud andmeid.
+
+### AI kasutamine
+
+- Soovid andsin mina, koodi ja testid kirjutas Claude ning tema tegi ka proovimise.

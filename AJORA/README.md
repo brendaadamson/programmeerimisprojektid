@@ -107,6 +107,16 @@ Päevavaates on iga inimese nime all tema tööaeg, nädalavaates iga päeva all
 - Konto loomisel on sünnikuupäev kohustuslik. Kontota broneerides on see vabatahtlik ja meeskond saab märkida, et klient ei soovi seda öelda.
 - Kontota klient, kes broneerib sama nime, telefoni ja e-postiga uuesti, jääb samale kliendikaardile.
 
+## Andmete ületoomine teisest süsteemist
+
+Omanik avab **Kliendid → Too vanast süsteemist**, lisab Exceli (.xlsx), CSV- või kalendrifaili (.ics) ning kontrollib veerge ja eelvaadet. Too kliendid üle enne aegu.
+
+- Enne lisamist tehakse varukoopia kausta `backups`. Sama faili teist korda lisades midagi ei kahekordistu.
+- Olemasoleva kliendi andmeid ei kirjutata üle, täidetakse ainult tühjad väljad.
+- Möödunud ajad lähevad ajalukku, aga nende raha aruannetesse ei lisata. Tühistatud ajad jäävad välja.
+- Üle toodud aegadest klientidele kirju ega meeldetuletusi ei saadeta.
+- Failid sisaldavad klientide andmeid. Ära pane neid GitHubi. `.gitignore` jätab välja `.csv`, `.xls`, `.xlsx` ja `.ics` failid.
+
 ## Teenused, lisavalikud ja hinnad
 
 - **Seaded → Teenused → Lisa valmis nimekiri** lisab ilusalongi teenused failist `service-list.js`. Kestused on esialgsed hinnangud ja hinnad määrab omanik.
@@ -187,6 +197,7 @@ Olemasolev kohalik `ajora.sqlite` võib sisaldada varasema demo näidisomaniku k
 | `public/booking.js`, `time-picker.js` | Kliendi broneerimine ja vaba aja valik |
 | `public/calendar.js` | Leht Täna, kalender ja broneeringu aken |
 | `public/clients.js` | Kliendid, püsikliendid ja sünnipäevad |
+| `public/import.js`, `table-file.js` | Andmete ületoomine ja failide lugemine |
 | `public/settings.js`, `business.js`, `account.js` | Seaded, ladu, aruanded ja kontod |
 | `public/style.css` | Kujundus ja värviteemad. Kiri on DM Sans (litsents SIL OFL 1.1) |
 | `logi.md` | Projekti arenduslogi |

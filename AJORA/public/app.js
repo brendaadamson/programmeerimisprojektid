@@ -5,6 +5,7 @@ import { calendarPage, todayPage } from './calendar.js';
 import { personPage, settingsPage } from './settings.js';
 import { reportsPage, stockPage } from './business.js';
 import { clientsPage } from './clients.js';
+import { importPage } from './import.js';
 import { accountPage, forgotPage, logout, privacyPage, profilePage, resetPage } from './account.js';
 
 const main = document.querySelector('#view');
@@ -14,7 +15,7 @@ const pages = {
   guest: { ...open, account: accountPage, forgot: forgotPage },
   client: { ...open, bookings: myBookingsPage, profile: profilePage },
   staff: { ...open, today: todayPage, calendar: calendarPage, clients: clientsPage, person: personPage, profile: profilePage },
-  owner: { ...open, today: todayPage, calendar: calendarPage, clients: clientsPage, stock: stockPage, reports: reportsPage, settings: settingsPage, person: personPage, profile: profilePage }
+  owner: { ...open, today: todayPage, calendar: calendarPage, clients: clientsPage, import: importPage, stock: stockPage, reports: reportsPage, settings: settingsPage, person: personPage, profile: profilePage }
 };
 const menus = {
   guest: [['book', 'Broneeri', 'calendar'], ['account', 'Logi sisse', 'account']],
@@ -26,7 +27,7 @@ const oldLinks = { bookings: 'calendar', manage: 'settings', calendarSettings: '
 
 function menu(role, page, detail) {
   const { business, lowStock } = app.catalog;
-  const active = page === 'person' && role === 'owner' && detail ? 'settings' : page;
+  const active = page === 'import' ? 'clients' : page === 'person' && role === 'owner' && detail ? 'settings' : page;
   const link = ([id, name, symbol]) => `<a href="#${id}"${id === active ? ' aria-current="page"' : ''}>${icon(symbol)}<span>${name}</span>${id === 'stock' && lowStock ? `<b class="count" aria-label="${lowStock} toodet otsas">${lowStock}</b>` : ''}</a>`;
   const team = role === 'owner' || role === 'staff';
   document.body.classList.toggle('team', team);

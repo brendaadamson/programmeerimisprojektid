@@ -12,7 +12,9 @@
 *.dump
 *.csv
 *.tsv
+*.xls
 *.xlsx
+*.ics
 *.zip
 *.tar
 *.tgz

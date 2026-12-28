@@ -53,7 +53,7 @@ export async function clientsPage(root, current) {
   const { employees, user, today } = app.catalog, owner = user.role === 'owner';
   if (!employees.some(e => e.id === view.person) || !owner) view.person = 0;
   clients.sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'et'));
-  root.innerHTML = pageHead('Kliendid', `<button type="button" id="add">${icon('plus')}${owner ? 'Lisa klient' : 'Lisa püsiklient'}</button>`) + `<div class="client-bar"><label class="field search"><span class="sr">Otsi klienti</span><input type="search" placeholder="Otsi nime, telefoni või e-posti järgi" value="${esc(view.search)}"></label>
+  root.innerHTML = pageHead('Kliendid', `${owner ? '<a class="button secondary" href="#import">Too vanast süsteemist</a>' : ''}<button type="button" id="add">${icon('plus')}${owner ? 'Lisa klient' : 'Lisa püsiklient'}</button>`) + `<div class="client-bar"><label class="field search"><span class="sr">Otsi klienti</span><input type="search" placeholder="Otsi nime, telefoni või e-posti järgi" value="${esc(view.search)}"></label>
     ${owner && employees.length > 1 ? `<label class="inline-select"><span class="sr">Kelle kliendid</span><select id="person">${options([[0, 'Kõigi kliendid'], ...employees.map(e => [e.id, e.name])], view.person)}</select></label>` : ''}
     <div class="segments" role="group" aria-label="Näita">${[['all', 'Kõik'], ['regular', 'Püsikliendid'], ['birthday', 'Sünnipäevad']].map(([id, name]) => `<button type="button" data-mode="${id}">${name}</button>`).join('')}</div></div>
     <p class="muted" id="info" aria-live="polite"></p><ul class="rows" id="list"></ul>`;
