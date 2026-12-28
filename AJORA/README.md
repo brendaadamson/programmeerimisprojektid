@@ -94,6 +94,10 @@ Samal lehel on tavaline tööaeg, pausid, ruum, puhkus ja foto. Omanik, kes ise 
 
 Foto lisab omanik inimese lehel või töötaja ise lehel **Minu profiil**. Pilt lõigatakse ruuduks ja vähendatakse, asukoht ja muu peidetud info eemaldatakse. Foto on broneerimislehel avalik, seega lisa see ainult inimese nõusolekul.
 
+## Tööaeg kalendris
+
+Päevavaates on iga inimese nime all tema tööaeg, nädalavaates iga päeva all tööl olijad ja kuuvaates tööaeg või tööl olijate arv. Tööaeg on hele, paus viirutatud ja muu aeg hall. Halli aega saab meeskond ikka broneeringuid panna.
+
 ## Teenused, lisavalikud ja hinnad
 
 - **Seaded → Teenused → Lisa valmis nimekiri** lisab ilusalongi teenused failist `service-list.js`. Kestused on esialgsed hinnangud ja hinnad määrab omanik.

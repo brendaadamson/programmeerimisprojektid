@@ -1,1 +1,1 @@
-{"name":"ajora","version":"2.4.0","private":true,"type":"module","engines":{"node":">=24"},"scripts":{"start":"node server.js","test":"node --test","backup":"node tools/backup.js","owner-reset":"node tools/owner-reset.js"}}
+{"name":"ajora","version":"2.5.0","private":true,"type":"module","engines":{"node":">=24"},"scripts":{"start":"node server.js","test":"node --test","backup":"node tools/backup.js","owner-reset":"node tools/owner-reset.js"}}

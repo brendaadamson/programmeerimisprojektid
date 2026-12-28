@@ -860,6 +860,9 @@ async function api(req, res, url) {
           timeOff: all('SELECT id,firstDay,lastDay FROM time_off WHERE employee=? AND lastDay>=? ORDER BY firstDay', employee.id, currentDay) })),
         closures: all('SELECT id,firstDay,lastDay FROM time_off WHERE business=? AND employee IS NULL AND lastDay>=? ORDER BY firstDay', id, currentDay),
         rooms: all('SELECT id,name,active,daily FROM rooms WHERE business=? ORDER BY name', id),
+        // Kalender näitab riigipühi suletud päevana: eelmine kuni ülejärgmine aasta.
+        holidays: business.closeOnHolidays ? Array.from({ length: 1461 }, (_, index) => new Date(Date.UTC(Number(currentDay.slice(0, 4)) - 1, 0, 1) + index * DAY_MS).toISOString().slice(0, 10))
+          .filter(holidayName).map(day => ({ day, name: holidayName(day) })) : [],
         closeOnHolidays: Boolean(business.closeOnHolidays) };
     }
     // employee: null tähendab kogu ettevõtet ja seda saab muuta ainult omanik.

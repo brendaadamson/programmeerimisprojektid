@@ -211,7 +211,7 @@ dialog { color:inherit; border:0; padding:0; } dialog::backdrop { background:#2a
 /* Lohistamine ja ajad väljaspool avalikku tööaega */
 .block[data-draggable] { cursor:grab; touch-action:pan-x pan-y; -webkit-touch-callout:none; user-select:none; -webkit-user-select:none; } .is-dragging,.is-dragging * { cursor:grabbing !important; user-select:none; -webkit-user-select:none; } .block.dragging { opacity:.35; }
 .drop-place { position:absolute; z-index:3; inset-inline:2px; display:grid; place-items:center; border:2px dashed var(--brand); border-radius:7px; background:color-mix(in srgb,var(--tint) 85%,transparent); color:var(--brand-deep); font-size:.87rem; pointer-events:none; } .drop-place.refused { border-color:var(--bad); background:#fbe4e4d9; color:var(--bad); }
-.closed { position:absolute; inset-inline:0; background:#2a21270d; pointer-events:none; } .calendar-help { margin-top:.7rem; font-size:.9rem; }
+.closed { position:absolute; inset-inline:0; background:#2a212714; pointer-events:none; } .calendar-help { margin-top:.7rem; font-size:.9rem; }
 .timeline-scroll:focus-visible { outline-width:2px; outline-offset:-2px; } .outside-times .time { border-style:dashed; } .outside-times p { margin-bottom:.6rem; }
 .toast button { margin-left:1rem; min-height:36px; padding:.2rem .8rem; border-color:#ffffff80; background:transparent; color:#fff; } .toast button:hover { background:#ffffff26; border-color:#fff; }
 .room-name { padding-bottom:.35rem; margin-top:-.5rem; } .panel form > .inline-checks + p { margin:.4rem 0 .8rem; }
@@ -230,3 +230,11 @@ img.avatar { object-fit:cover; } .avatar.large { width:6rem; height:6rem; font-s
 /* Kestus tundides ja minutites; valimata (üldine) väärtus on hall */
 .offer-fields select { width:8.6rem; padding-inline:.6rem; } .price-row select { padding-inline:.5rem; } :is(.offer-fields,.price-row) select:has(option[value=""]:checked) { color:#857880; }
 @media (max-width:760px) { .offer-fields select { width:100%; padding-inline:.4rem; } .offer-fields label:last-child { flex:.8; } .price-row { grid-template-columns:minmax(0,1fr) minmax(0,1fr); } .price-row > span { grid-column:1/-1; } }
+
+/* Tööaeg kalendris. Alamvõrgustik hoiab kõigi veergude päised ühekõrgused. */
+.timeline { grid-template-rows:auto auto; } .timeline > * { grid-row:1/3; display:grid; grid-template-rows:subgrid; } .column-head { padding-bottom:.45rem; align-content:start; }
+.work-hours { font-weight:600; font-variant-numeric:tabular-nums; color:var(--good); } .work-hours.off,.work-team .off { color:var(--muted); font-weight:400; }
+.work-team { display:grid; gap:.1rem; justify-items:start; justify-self:center; max-width:100%; } .work-team small { display:flex; align-items:center; gap:.3rem; max-width:100%; font-size:.76rem; font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; } .work-team .dot { flex:none; width:.6rem; height:.6rem; } .room-name { margin-top:-.35rem; padding:0; }
+.shift { position:absolute; inset-inline:0; border-block:2px solid var(--lak-ink); background:color-mix(in srgb,var(--lak) 16%,transparent); pointer-events:none; } .pause { position:absolute; inset-inline:0; display:grid; place-items:center; background:repeating-linear-gradient(135deg,#2a212712 0 5px,transparent 5px 11px); color:var(--muted); font-style:normal; pointer-events:none; }
+.month-grid .resting { background:#f1edef; } .month-grid .working { border-color:color-mix(in srgb,var(--good) 45%,#fff); } .month-grid [aria-current] { border-color:var(--brand); } .month-shift { color:var(--good); font-size:.84rem; font-weight:600; font-variant-numeric:tabular-nums; text-align:left; line-height:1.2; } .resting .month-shift { color:var(--muted); font-weight:400; }
+@media (max-width:760px) { .month-shift { font-size:.66rem; letter-spacing:-.02em; overflow-wrap:anywhere; } }

@@ -58,12 +58,28 @@ export async function calendarPage(root, current) {
   const active = shown.filter(b => b.status === 'confirmed');
   const birthdayNames = day => birthdays.filter(b => b.monthDay === day.slice(5)).map(b => b.name);
 
-  // Avalik tööaeg ühe inimese ja päeva kohta. Kõik muu on kalendris hall, aga meeskonnale avatud.
-  function publicTime(person, day) {
+  // Millal on inimene end sel päeval tööle märkinud: { ranges, pause } või { ranges: [], label } vaba päeva puhul.
+  const team = view.person || people.length === 1 ? people.filter(e => !view.person || e.id === view.person) : people;
+  const solo = team.length === 1 ? team[0].id : 0;
+  function workday(person, day) {
     const e = schedule.employees.find(item => item.id === person);
-    if (!e || !e.online) return null;
-    if ([...e.timeOff, ...schedule.closures].some(x => day >= x.firstDay && day <= x.lastDay)) return null;
-    return e.hours.find(h => h.weekday === calendarDate(day).getUTCDay()) ?? null;
+    if (!e) return { ranges: [], label: '' };
+    const inside = x => day >= x.firstDay && day <= x.lastDay;
+    if (e.timeOff.some(inside)) return { ranges: [], label: 'Puhkus' };
+    if (schedule.closures.some(inside)) return { ranges: [], label: 'Suletud' };
+    const extra = day === schedule.today ? e.openings : [];
+    const holiday = schedule.holidays.find(x => x.day === day);
+    const weekday = calendarDate(day).getUTCDay(), hours = holiday ? null : e.hours.find(h => h.weekday === weekday);
+    const ranges = [...(hours ? [hours] : []), ...extra].sort((a, b) => a.start - b.start);
+    return ranges.length ? { ranges, pause: hours && e.breaks.find(x => x.weekday === weekday) } : { ranges, label: holiday?.name ?? 'Vaba päev' };
+  }
+  const hoursText = work => work.ranges.length ? work.ranges.map(x => `${time(x.start)}–${time(x.end)}`).join(', ') : work.label;
+  const workingOn = day => team.map(e => ({ e, work: workday(e.id, day) })).filter(x => x.work.ranges.length);
+  // Päise tekst: ühe inimese tööaeg või kõigi tööl olijate ajad.
+  function workHead(day, person) {
+    if (person) { const work = workday(person, day); return `<small class="work-hours${work.ranges.length ? '' : ' off'}">${esc(hoursText(work))}</small>`; }
+    const working = workingOn(day);
+    return `<span class="work-team">${working.map(({ e, work }) => `<small title="${esc(e.name)}"><i class="dot ${tone(e.id)}"></i>${esc(e.name.split(' ')[0])} ${hoursText(work)}</small>`).join('') || '<small class="off">Keegi pole tööl</small>'}</span>`;
   }
   const roomNames = person => { const own = schedule.employees.find(e => e.id === person)?.rooms ?? []; const names = schedule.rooms.filter(r => own.includes(r.id)).map(r => esc(r.name)); return names.length ? `<small class="muted room-name">${names.join(', ')}</small>` : ''; };
   async function drop(id, { day, person, start }) {
@@ -89,14 +105,14 @@ export async function calendarPage(root, current) {
     if (view.mode === 'month') month(box);
     else if (view.mode === 'week') timeline(box, Array.from({ length: 7 }, (_, index) => {
       const day = addCalendarDays(monday, index);
-      return { day, title: `<button type="button" class="column-title" data-open-day="${day}"${day === catalog.today ? ' aria-current="date"' : ''}>${weekdays[weekOrder[index]].slice(0, 1)} ${Number(day.slice(8))}</button>`, birthdays: birthdayNames(day), bookings: active.filter(b => b.day === day), person: view.person };
+      return { day, title: `<button type="button" class="column-title" data-open-day="${day}"${day === catalog.today ? ' aria-current="date"' : ''}>${weekdays[weekOrder[index]].slice(0, 1)} ${Number(day.slice(8))}</button>`, hours: workHead(day, solo), birthdays: birthdayNames(day), bookings: active.filter(b => b.day === day), person: solo };
     }));
     else {
       const onDay = active.filter(b => b.day === view.day);
       const columns = people.filter(e => !view.person || e.id === view.person);
       // Ka mitteaktiivse spetsialisti olemasolevad ajad peavad päevavaates näha olema.
       for (const b of onDay) if (!columns.some(e => e.id === b.employee)) columns.push({ id: b.employee, name: b.employeeName });
-      timeline(box, columns.map(e => ({ day: view.day, title: `<span class="column-title">${e.photo ? `<i class="photo-ring ${tone(e.id)}">${avatar(e, 'small')}</i>` : `<i class="dot ${tone(e.id)}"></i>`}${esc(e.name)}</span>${roomNames(e.id)}`, birthdays: [], bookings: onDay.filter(b => b.employee === e.id), person: e.id })));
+      timeline(box, columns.map(e => ({ day: view.day, title: `<span class="column-title">${e.photo ? `<i class="photo-ring ${tone(e.id)}">${avatar(e, 'small')}</i>` : `<i class="dot ${tone(e.id)}"></i>`}${esc(e.name)}</span>${roomNames(e.id)}`, hours: workHead(view.day, e.id), birthdays: [], bookings: onDay.filter(b => b.employee === e.id), person: e.id })));
       const names = birthdayNames(view.day), cancelled = shown.filter(b => b.day === view.day && b.status === 'cancelled');
       if (names.length) box.insertAdjacentHTML('afterbegin', `<p class="note">Sünnipäev: <strong>${names.map(esc).join(', ')}</strong></p>`);
       if (cancelled.length) box.insertAdjacentHTML('beforeend', `<details class="cancelled"><summary>Tühistatud (${cancelled.length})</summary><ul class="rows">${cancelled.map(b => `<li><span>${time(b.start)} ${esc(clientOf(b))}<small>${esc(b.serviceName)}, ${esc(b.employeeName)}</small></span></li>`).join('')}</ul></details>`);
@@ -125,9 +141,22 @@ export async function calendarPage(root, current) {
       newBooking({ day: lane.dataset.day, employee: Number(lane.dataset.lane), start: minute });
     });
   }
+  // Hall = pole tööle märgitud, hele = tööaeg, viirutatud = paus.
+  function workLayer(column, { ranges, pause }, first, length) {
+    const place = (a, b) => `data-top="${(a - first) / length * 100}" data-height="${(b - a) / length * 100}"`;
+    if (!ranges.length) return `<i class="closed" ${place(first, first + length)}></i>`;
+    if (!column.person) ranges = [{ start: Math.min(...ranges.map(x => x.start)), end: Math.max(...ranges.map(x => x.end)) }];
+    let from = first, html = '';
+    for (const x of ranges) { if (x.start > from) html += `<i class="closed" ${place(from, x.start)}></i>`; from = Math.max(from, x.end); }
+    if (from < first + length) html += `<i class="closed" ${place(from, first + length)}></i>`;
+    if (column.person) html += ranges.map(x => `<i class="shift ${tone(column.person)}" ${place(x.start, x.end)}></i>`).join('') + (pause ? `<i class="pause" ${place(pause.start, pause.end)}><small>Paus</small></i>` : '');
+    return html;
+  }
   function timeline(box, columns) {
     if (!columns.length) { box.innerHTML = '<p class="empty">Kalendri nägemiseks lisa meeskonda vähemalt üks spetsialist.</p>'; return; }
-    const all = columns.flatMap(column => column.bookings);
+    // Kogu meeskonna nädalas on tööajaks esimese tulija algusest viimase lahkuja lõpuni.
+    const shifts = new Map(columns.map(column => [column, column.person ? workday(column.person, column.day) : { ranges: workingOn(column.day).flatMap(x => x.work.ranges) }]));
+    const all = [...columns.flatMap(column => column.bookings), ...[...shifts.values()].flatMap(work => work.ranges)];
     const first = Math.floor(Math.min(420, ...all.map(b => b.start)) / 60), last = Math.ceil(Math.max(1260, ...all.map(b => b.end)) / 60);
     const length = (last - first) * 60, now = nowMinutes();
     box.innerHTML = `<div class="timeline-scroll" tabindex="0" role="region" aria-label="Ajatelg"><div class="timeline"><div class="hours"><div class="column-head"></div><div class="lane">${Array.from({ length: last - first }, (_, i) => `<span>${time((first + i) * 60)}</span>`).join('')}</div></div>
@@ -144,14 +173,14 @@ export async function calendarPage(root, current) {
           const item = { b, lane }; group.push(item); placed.push(item);
         }
         close();
-        return `<section><div class="column-head">${column.title}${column.birthdays.length ? `<small class="birthday" title="${esc(column.birthdays.join(', '))}">Sünnipäev: ${esc(column.birthdays.join(', '))}</small>` : ''}</div><div class="lane" data-column="${column.person}" data-day="${column.day}">
-          ${column.person ? (() => { const h = publicTime(column.person, column.day); return (h ? [[first * 60, h.start], [h.end, last * 60]] : [[first * 60, last * 60]]).filter(([a, b]) => b > a).map(([a, b]) => `<i class="closed" data-top="${(a - first * 60) / length * 100}" data-height="${(b - a) / length * 100}"></i>`).join(''); })() : ''}
+        return `<section><div class="column-head">${column.title}${column.hours}${column.birthdays.length ? `<small class="birthday" title="${esc(column.birthdays.join(', '))}">Sünnipäev: ${esc(column.birthdays.join(', '))}</small>` : ''}</div><div class="lane" data-column="${column.person}" data-day="${column.day}">
+          ${workLayer(column, shifts.get(column), first * 60, length)}
           ${column.day >= catalog.today ? `<button type="button" class="lane-add" data-lane="${column.person}" data-day="${column.day}" data-first="${first * 60}" data-length="${length}" aria-label="Lisa broneering, ${longDate(column.day)}"></button>` : ''}
           ${column.day === catalog.today && now > first * 60 && now < last * 60 ? `<i class="now" data-top="${(now - first * 60) / length * 100}"></i>` : ''}
           ${placed.map(({ b, lane, lanes }) => `<button type="button" class="block ${tone(b.employee)}${b.visit === 'noshow' ? ' missed' : b.visit ? ' done' : ''}" data-booking="${b.id}"${b.visit ? '' : ` data-draggable data-minutes="${b.end - b.start}"`} data-top="${(b.start - first * 60) / length * 100}" data-height="${(b.end - b.start) / length * 100}"
             data-left="${lane / lanes * 100}" data-width="${100 / lanes}" aria-label="${time(b.start)}–${time(b.end)}, ${esc(clientOf(b))}, ${esc(b.serviceName)}"><b>${time(b.start)}</b> <strong>${esc(clientOf(b))}</strong><span>${esc(b.serviceName)}</span></button>`).join('')}</div></section>`;
       }).join('')}</div></div>`;
-    box.insertAdjacentHTML('beforeend', `<p class="muted calendar-help">Lohista aeg uude kohta, telefonis hoia enne hetk all.${columns.some(c => c.person) ? ' Hallil alal kliendid ise broneerida ei saa, sina saad.' : ''}</p>`);
+    box.insertAdjacentHTML('beforeend', `<p class="muted calendar-help">Lohista aeg uude kohta, telefonis hoia enne hetk all. Hallil ajal pole ${columns.some(c => c.person) ? 'inimene' : 'keegi'} end tööle märkinud, aga aja saad sinna ikka panna.</p>`);
     draggable(box, {
       first: first * 60, length, onDrop: drop,
       canDrop: (id, day, person, start) => {
@@ -172,8 +201,9 @@ export async function calendarPage(root, current) {
     do { for (let i = 0; i < 7; i++, day = addCalendarDays(day, 1)) cells.push(day); } while (day.slice(0, 7) === start);
     box.innerHTML = `<div class="month"><div class="month-names" aria-hidden="true">${weekOrder.map(d => `<span>${weekdays[d].slice(0, 1)}</span>`).join('')}</div><div class="month-grid">${cells.map(date => {
       if (date.slice(0, 7) !== start) return '<span></span>';
-      const list = active.filter(b => b.day === date), names = birthdayNames(date);
-      return `<button type="button" data-open-day="${date}"${date === catalog.today ? ' aria-current="date"' : ''} aria-label="${longDate(date)}, ${count(list.length, 'broneering', 'broneeringut')}${names.length ? `, sünnipäev: ${esc(names.join(', '))}` : ''}"><b>${Number(date.slice(8))}</b>
+      const list = active.filter(b => b.day === date), names = birthdayNames(date), working = workingOn(date);
+      const shift = solo ? hoursText(workday(solo, date)) : working.length ? `${working.length} tööl` : 'Keegi pole tööl';
+      return `<button type="button" class="${working.length ? 'working' : 'resting'}" data-open-day="${date}"${date === catalog.today ? ' aria-current="date"' : ''} aria-label="${longDate(date)}, ${esc(shift)}, ${count(list.length, 'broneering', 'broneeringut')}${names.length ? `, sünnipäev: ${esc(names.join(', '))}` : ''}"><b>${Number(date.slice(8))}</b><span class="month-shift">${esc(shift)}</span>
         ${list.length ? `<span class="month-count">${list.length}</span><span class="month-dots">${list.slice(0, 6).map(b => `<i class="dot ${tone(b.employee)}"></i>`).join('')}</span>` : ''}${names.length ? '<small>Sünnipäev</small>' : ''}</button>`;
     }).join('')}</div></div>`;
   }

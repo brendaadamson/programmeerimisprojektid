@@ -95,6 +95,7 @@ test('time off, breaks, holidays and closed staff accounts', { timeout: 10000 },
     await ok(settings(owner, closure));
     assert.deepEqual([await slots('2027-01-20'), await slots('2027-01-20', 2)], [[], []]);
     assert.deepEqual(await slots('2027-02-24'), []);
+    assert.ok((await ok(settings(staff))).holidays.some(x => x.day === '2027-02-24' && x.name === 'Iseseisvuspäev'));
     await ok(settings(owner, { employee: null, action: 'holidays', closeOnHolidays: false }));
     assert.ok((await slots('2027-02-24')).length);
   });

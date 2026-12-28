@@ -149,3 +149,15 @@
 ### AI kasutamine
 
 - Soovi andsin mina, koodi ja testid kirjutas Claude.
+
+## 28.12.2026 – tööaeg kalendris, versioon 2.5
+
+### Tehtud tegevused
+
+- Kalendri päeva-, nädala- ja kuuvaates on näha, kes on tööl ning mis kellast mis kellani.
+- Eristuvad ka pausid, puhkused, suletud päevad ja riigipühad.
+- Kõik automaattestid läbisid.
+
+### AI kasutamine
+
+- Soovi andsin mina, koodi kirjutas Claude.
