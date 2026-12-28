@@ -1,3 +1,6 @@
+import { dateLabel, calendarDate, calendarDay, addCalendarDays, mondayOf, calendarMonthLabel } from './date-format.js';
+import { dateValue, setDateValue, setDateBounds, mountDates } from './date-picker.js';
+
 const view = document.querySelector('#view');
 const nav = document.querySelector('#nav');
 const status = document.querySelector('#status');
@@ -14,12 +17,20 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&':'
 const money = cents => new Intl.NumberFormat('et-EE', { style: 'currency', currency: 'EUR' }).format(cents / 100);
 const time = minute => [Math.floor(minute / 60), minute % 60].map(value => String(value).padStart(2, '0')).join(':');
 const minutes = value => { const [hour, minute] = value.split(':').map(Number); return hour * 60 + minute; };
-const dateLabel = day => new Date(day + 'T12:00:00').toLocaleDateString('et-EE');
+let datePickerSequence = 0;
+function dateField(name, title, { min = '', max = '', value = '', required = true, id, autocomplete = 'off' } = {}) {
+  const popup = `date-popup-${++datePickerSequence}`;
+  return `<div class="date-field"><label>${title} (PP.KK.AAAA)<input type="text" name="${name}"${id ? ` id="${id}"` : ''}
+    data-date data-min="${min}" data-max="${max}" maxlength="10" placeholder="PP.KK.AAAA" autocomplete="${autocomplete}"
+    value="${escape(dateLabel(value))}" ${required ? 'required' : ''}></label>
+    <button type="button" class="secondary date-opener" aria-label="Ava kalender: ${title}" aria-controls="${popup}" aria-expanded="false">Kalender</button>
+    <div id="${popup}" class="date-popup" hidden></div></div>`;
+}
 const options = (items, selected) => items.map(([id, name]) => `<option value="${escape(id)}"${String(id) === String(selected) ? ' selected' : ''}>${escape(name)}</option>`).join('');
 const field = (name, title, type = 'text', attrs = '') => `<label>${title}<input name="${name}" type="${type}" required ${attrs}></label>`;
 const select = (name, title, items, selected) => `<label>${title}<select name="${name}" required>${options(items, selected)}</select></label>`;
 const checkbox = (name, title, checked = false) => `<label class="check"><input name="${name}" type="checkbox" ${checked ? 'checked' : ''}>${title}</label>`;
-const button = (text, css = '') => `<button class="${css}">${text}</button>`;
+const button = (text, css = '') => `<button type="submit" class="${css}">${text}</button>`;
 const names = items => items.map(item => [item.id, item.name]);
 const table = (headers, rows, empty) => rows.length ? `<div class="scroll"><table><thead><tr>${headers.map(h => `<th scope="col">${h}</th>`).join('')}</tr></thead><tbody>${rows.map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : `<p class="muted">${empty}</p>`;
 const intro = (eyebrow, title, copy = '') => `<section class="intro"><p class="eyebrow">${eyebrow}</p><h1>${title}</h1>${copy ? `<p>${copy}</p>` : ''}</section>`;
@@ -41,12 +52,17 @@ function message(text, error = false) {
 }
 function wire(id, handler) {
   const element = document.getElementById(id);
+  mountDates(element, catalog.today);
   element.addEventListener('submit', async event => {
     event.preventDefault();
-    const submit = element.querySelector('button');
+    const submit = element.querySelector('button[type="submit"]');
     submit.disabled = true;
     message('');
-    try { await handler(Object.fromEntries(new FormData(element)), element); }
+    try {
+      const values = Object.fromEntries(new FormData(element));
+      for (const input of element.querySelectorAll('[data-date]')) if (Object.hasOwn(values, input.name)) values[input.name] = dateValue(input);
+      await handler(values, element);
+    }
     catch (error) { message(error.message, true); }
     finally { submit.disabled = false; }
   });
@@ -59,14 +75,12 @@ async function refresh(path, body, text) {
 function clientProfileFields(profile = {}, canChangeEmail = false) {
   const value = name => `value="${escape(profile[name])}"`;
   const emailAttrs = `autocomplete="email" maxlength="254" ${value('email')}`;
-  const birthAttrs = `autocomplete="bday" min="0001-01-01" max="${catalog.today}" ${value('birthDate')}`;
+  const birth = dateField('birthDate', 'Sünnikuupäev', { autocomplete: 'bday', min: '0001-01-01', max: catalog.today, value: profile.birthDate, required: !profile.guest });
   return field('firstName', 'Eesnimi', 'text', `autocomplete="given-name" maxlength="100" ${value('firstName')}`) +
     field('lastName', 'Perekonnanimi', 'text', `autocomplete="family-name" maxlength="100" ${value('lastName')}`) +
     (profile.guest ? `<label>E-post teavitusteks<input name="email" type="email" ${emailAttrs}></label>`
       : field('email', 'E-post', 'email', `${emailAttrs} ${profile.email && !canChangeEmail ? 'readonly' : ''}`)) +
-    field('phone', 'Telefoninumber', 'tel', `autocomplete="tel" maxlength="32" ${value('phone')}`) +
-    (profile.guest ? `<label>Sünnikuupäev<input name="birthDate" type="date" ${birthAttrs}></label>`
-      : field('birthDate', 'Sünnikuupäev', 'date', birthAttrs));
+    field('phone', 'Telefoninumber', 'tel', `autocomplete="tel" maxlength="32" ${value('phone')}`) + birth;
 }
 
 async function clientProfilePage(version) {
@@ -83,7 +97,7 @@ async function clientProfilePage(version) {
 function authPage() {
   const entry = catalog.business ? card('Logi sisse', form('login',
     field('email','E-post','email','autocomplete="email"') + field('password','Parool','password','autocomplete="current-password"'), 'Logi sisse') +
-    (catalog.demo ? '<p class="muted">Omaniku näidiskonto<br>demo@ajora.test · Ajora-demo-2026</p>' : '')) +
+    (catalog.demo ? '<p class="muted">Näidiskonto: demo@ajora.test. AJORA kuvab genereeritud parooli terminalis ainult konto loomisel.</p>' : '')) +
     card('Loo kliendikonto', form('register', clientProfileFields() + field('password','Parool','password','minlength="10" autocomplete="new-password"'), 'Loo kliendikonto')) : '';
   view.innerHTML = intro('Konto', catalog.business ? escape(catalog.business.name) : 'Alusta AJORAga') +
     `<div class="grid">${entry}${card('Lisa ettevõte', form('company',
@@ -101,62 +115,150 @@ function authPage() {
 }
 function bookingPage() {
   const { business, services, employees, assignments, user, today } = catalog;
-  view.innerHTML = intro('Veebibroneering', escape(business.name), 'Vali teenus, spetsialist ja sulle sobiv aeg.') +
-    `<div class="booking-layout">${card('Broneeri aeg', services.length ? form('book',
-      select('service','Teenus', services.map(s => [s.id, `${s.name} · ${s.minutes} min · ${money(s.cents)}`])) +
-      select('employee','Spetsialist', []) + field('day','Kuupäev','date', `min="${today}" value="${today}"`) +
-      select('start','Vabad kellaajad', []) + select('repeats','Kordused iga nädal', [[1,'Üks broneering'], ...Array.from({ length: 11 }, (_, i) => [i+2, i+2 + ' nädalat'])]),
-      user?.role === 'client' ? 'Kinnita broneering' : 'Ava kliendikonto') : '<p>Ettevõte lisab peagi teenused.</p>')}
+  const guest = !user;
+  const eligible = employees.filter(e => assignments.some(a => a.employee === e.id && services.some(s => s.id === a.service)));
+  const contact = guest ? `<fieldset class="stack guest-contact"><legend>Kontaktandmed</legend>
+    ${field('firstName', 'Eesnimi', 'text', 'autocomplete="given-name" maxlength="100"')}
+    ${field('lastName', 'Perekonnanimi', 'text', 'autocomplete="family-name" maxlength="100"')}
+    ${field('email', 'E-post broneeringu teavitusteks', 'email', 'autocomplete="email" maxlength="254"')}
+    ${field('phone', 'Telefon', 'tel', 'autocomplete="tel" maxlength="32"')}</fieldset>` : '';
+  const canBook = eligible.length && (guest || user.role === 'client');
+  view.innerHTML = intro('Veebibroneering', escape(business.name), 'Vali spetsialist, teenus ja sulle sobiv aeg.') +
+    `<div class="booking-layout">${card('Broneeri aeg', canBook ?
+      (guest ? '<p>Konto pole vajalik. Soovi korral <a href="#account">logi sisse või loo konto</a>.</p>' : '') + form('book',
+      select('employee','Spetsialist', names(eligible)) + select('service','Teenus', []) +
+      dateField('day', 'Kuupäev', { min: today, value: today }) + select('start','Vabad kellaajad', []) +
+      (guest ? contact : select('repeats','Kordused iga nädal', [[1,'Üks broneering'], ...Array.from({ length: 11 }, (_, i) => [i+2, i+2 + ' nädalat'])])) +
+      '<p class="muted booking-policy">Aega saad muuta või tühistada vähemalt 24 tundi enne broneeringu algust.</p>',
+      guest ? 'Broneeri külalisena' : 'Kinnita broneering') + '<button id="refresh-slots" class="secondary" type="button">Värskenda vabu aegu</button>' : user && user.role !== 'client'
+      ? '<p>Meeskonnaliikmena saad aja lisada <a href="#bookings">kalendrist</a>.</p>' : '<p>Broneeritavaid teenuseid veel pole.</p>')}
       ${card('Teenused', services.map(s => `<div class="service"><div><strong>${escape(s.name)}</strong><small>${s.minutes} min</small></div><b>${money(s.cents)}</b></div>`).join('') || '<p>Teenuseid veel pole.</p>')}</div>`;
-  if (!services.length) return;
+  if (!canBook) return;
   const book = document.querySelector('#book');
   const controls = book.elements;
+  let studioDay = today;
+  let currentEmployees = employees;
   let request = 0;
   async function updateSlots() {
     const sequence = ++request;
     controls.start.innerHTML = '<option value="">Aegu otsitakse…</option>';
     try {
-      const values = controls.employee.value && controls.day.value ? await api('slots', null, {
-        service: controls.service.value, employee: controls.employee.value, day: controls.day.value
+      const day = dateValue(controls.day);
+      const values = controls.employee.value && day ? await api('slots', null, {
+        service: controls.service.value, employee: controls.employee.value, day
       }) : [];
       if (sequence !== request) return;
-      controls.start.innerHTML = values.length ? options(values.map(start => [start, time(start)])) : '<option value="">Vabu aegu pole</option>';
+      controls.start.innerHTML = values.length ? options([['', 'Vali aeg'], ...values.map(start => [start, time(start)])]) : '<option value="">Vabu aegu pole</option>';
     } catch (error) {
-      if (sequence === request && book.isConnected) message(error.message, true);
+      if (sequence === request && book.isConnected) {
+        controls.start.innerHTML = '<option value="">Aegu ei õnnestunud laadida</option>';
+        message(error.message, true);
+      }
     }
   }
-  function updateEmployees() {
-    controls.employee.innerHTML = options(names(employees.filter(e => assignments.some(a => a.employee === e.id && a.service === Number(controls.service.value)))));
+  function updateDateBounds() {
+    const employee = currentEmployees.find(e => e.id === Number(controls.employee.value));
+    setDateBounds(controls.day, studioDay, employee?.maxAdvanceDays == null ? '' : addCalendarDays(studioDay, employee.maxAdvanceDays));
+  }
+  function updateServices() {
+    updateDateBounds();
+    controls.service.innerHTML = options(services.filter(s => assignments.some(a => a.employee === Number(controls.employee.value) && a.service === s.id))
+      .map(s => [s.id, `${s.name} · ${s.minutes} min · ${money(s.cents)}`]));
     updateSlots();
   }
-  controls.service.addEventListener('change', updateEmployees);
-  controls.employee.addEventListener('change', updateSlots);
+  controls.service.addEventListener('change', updateSlots);
+  controls.employee.addEventListener('change', updateServices);
   controls.day.addEventListener('change', updateSlots);
-  updateEmployees();
-  if (user?.role !== 'client') book.noValidate = true;
+  document.querySelector('#refresh-slots').addEventListener('click', async event => {
+    const trigger = event.currentTarget;
+    trigger.disabled = true;
+    message('');
+    try {
+      const fresh = await api('catalog');
+      if (!book.isConnected) return;
+      currentEmployees = fresh.employees || [];
+      studioDay = fresh.today;
+      updateDateBounds();
+      await updateSlots();
+    } catch (error) { if (book.isConnected) message(error.message, true); }
+    finally { trigger.disabled = false; }
+  });
+  updateServices();
   wire('book', async values => {
-    if (user?.role !== 'client') {
-      if (user) throw new Error('Kliendikonto loomiseks logi halduskontost välja.');
-      location.hash = 'account';
+    const selection = { service: Number(values.service), employee: Number(values.employee), start: Number(values.start), day: values.day };
+    if (guest) {
+      const { firstName, lastName, email, phone } = values;
+      try {
+        const { link } = await api('guest-book', { ...selection, contact: { firstName, lastName, email, phone } });
+        history.replaceState(null, '', link);
+        await show(undefined, 'Broneering kinnitatud. Salvesta halduslink.');
+        document.querySelector('#guest-heading')?.focus();
+      } catch (error) {
+        await updateSlots();
+        throw error;
+      }
       return;
     }
-    const result = await api('bookings', { service: Number(values.service), employee: Number(values.employee),
-      start: Number(values.start), day: values.day, repeats: Number(values.repeats) });
+    const result = await api('bookings', { ...selection, repeats: Number(values.repeats) });
     history.replaceState(null, '', '#bookings');
     await show('bookings', result.count === 1 ? 'Broneering kinnitatud.' : `Kinnitatud broneeringuid: ${result.count}.`);
   });
 }
 
-const calendarDate = day => new Date(day + 'T00:00:00Z');
-const calendarDay = date => date.toISOString().slice(0, 10);
-function addCalendarDays(day, amount) {
-  const date = calendarDate(day);
-  date.setUTCDate(date.getUTCDate() + amount);
-  return calendarDay(date);
+async function guestBookingPage(token, version) {
+  const call = (action, data) => api('guest-booking', { token, action, ...data });
+  const b = await call('view');
+  if (version !== renderVersion) return;
+  const cancelled = b.status === 'cancelled';
+  const link = escape(location.href);
+  view.innerHTML = `<section class="card"><h1 id="guest-heading" tabindex="-1">${cancelled ? 'Broneering tühistatud' : 'Sinu broneering'}</h1>
+    <p><strong>${escape(b.serviceName)}</strong> · ${escape(b.employeeName)}<br>${dateLabel(b.day)} kell ${time(b.start)}–${time(b.end)} · ${money(b.cents)}</p>
+    ${cancelled ? '' : `<label>Privaatne halduslink<input id="guest-link" type="url" readonly value="${link}"></label>
+    <p class="muted">Salvesta link. Igaüks, kellel see on, saab broneeringut hallata.</p>
+    ${b.canChange ? '<button id="guest-move" type="button">Muuda aega</button> <button id="guest-cancel" type="button" class="secondary">Tühista broneering</button>' :
+      `<p>${b.paid ? 'Tasutud broneeringu muutmiseks võta ühendust stuudioga.' : 'Muutmise ja tühistamise tähtaeg on möödunud. Vajadusel võta ühendust stuudioga.'}</p>`}`}
+    </section><div id="guest-editor"></div>`;
+  view.querySelector('#guest-link')?.addEventListener('focus', event => event.currentTarget.select());
+  view.querySelector('#guest-cancel')?.addEventListener('click', async event => {
+    if (!confirm('Kas tühistad selle broneeringu?')) return;
+    const trigger = event.currentTarget;
+    trigger.disabled = true;
+    try { await call('cancel'); if (version === renderVersion) await show(undefined, 'Broneering tühistatud.'); }
+    catch (error) { if (version === renderVersion) message(error.message, true); }
+    finally { trigger.disabled = false; }
+  });
+  view.querySelector('#guest-move')?.addEventListener('click', () => {
+    const editor = document.querySelector('#guest-editor');
+    editor.innerHTML = card('Muuda broneeringu aega', form('guest-move-form',
+      dateField('day', 'Uus kuupäev', { min: catalog.today, value: b.day }) + select('start', 'Uus kellaaeg', []), 'Salvesta uus aeg'));
+    const elements = editor.querySelector('form').elements;
+    let request = 0;
+    async function load() {
+      const seq = ++request;
+      elements.start.innerHTML = '<option value="">Aegu otsitakse…</option>';
+      try {
+        const day = dateValue(elements.day);
+        const times = day ? await call('slots', { day }) : [];
+        if (seq !== request) return;
+        elements.start.innerHTML = times.length ? options([['', 'Vali aeg'], ...times.map(s => [s, time(s)])]) : '<option value="">Vabu aegu pole</option>';
+      } catch (error) {
+        if (seq === request && elements.day.isConnected) {
+          elements.start.innerHTML = '<option value="">Aegu ei õnnestunud laadida</option>';
+          message(error.message, true);
+        }
+      }
+    }
+    elements.day.addEventListener('change', load);
+    wire('guest-move-form', async ({ day, start }) => {
+      try { await call('move', { day, start: Number(start) }); }
+      catch (error) { await load(); throw error; }
+      if (version === renderVersion) await show(undefined, 'Broneeringu aeg muudetud.');
+    });
+    elements.day.focus();
+    void load();
+  });
 }
-const mondayOf = day => addCalendarDays(day, -((calendarDate(day).getUTCDay() + 6) % 7));
-const calendarMonthLabel = new Intl.DateTimeFormat('et-EE', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-const birthdayLabel = new Intl.DateTimeFormat('et-EE', { day: 'numeric', month: 'long', timeZone: 'UTC' });
+
 
 function birthdayList(names) {
   return names.length ? `<ul class="calendar-birthdays">${names.map(name =>
@@ -193,17 +295,20 @@ function monthCalendar(day, items, today, birthdaysOn) {
     <tbody>${rows.join('')}</tbody></table>`;
 }
 
-function bookingCards(bookings) {
-  return `<ul class="booking-cards" role="list">${bookings.map(([date, service, client, status, actions]) => `
+function bookingCards(bookings, management) {
+  return `<ul class="booking-cards" role="list">${bookings.map(([date, service, ...details]) => {
+    const [client, state, actions] = management ? details : [null, ...details];
+    return `
     <li class="booking-card">
       <p class="booking-card-time">${date}</p>
       <p>${service}</p>
       <dl>
-        <dt>Klient</dt><dd>${client}</dd>
-        <dt>Olek</dt><dd>${status}</dd>
+        ${management ? `<dt>Klient</dt><dd>${client}</dd>` : ''}
+        <dt>Olek</dt><dd>${state}</dd>
       </dl>
       ${actions === '—' ? '' : actions}
-    </li>`).join('')}</ul>`;
+    </li>`;
+  }).join('')}</ul>`;
 }
 
 function weekTimeline(days) {
@@ -260,7 +365,7 @@ function calendarBookingEditor(day, clickedStart) {
       ${clientProfileFields({ guest: true })}</fieldset>` +
     select('employee', 'Spetsialist', names(availableEmployees)) +
     select('service', 'Teenus', []) +
-    field('day', 'Kuupäev', 'date', `min="${today}" value="${day}"`) +
+    dateField('day', 'Kuupäev', { min: today, value: day < today ? today : day }) +
     select('start', 'Kellaaeg', []) +
     '<p class="muted" id="calendar-slot-message" role="status"></p>', 'Salvesta broneering')
     : '<p>Broneerimiseks on vaja teenusega seotud aktiivset spetsialisti.</p>');
@@ -286,12 +391,13 @@ function calendarBookingEditor(day, clickedStart) {
     const sequence = ++request;
     controls.start.innerHTML = '<option value="">Aegu otsitakse…</option>';
     feedback.textContent = '';
-    if (!controls.day.value || !controls.day.validity.valid || !controls.service.value) {
+    const day = dateValue(controls.day);
+    if (!day || !controls.service.value) {
       controls.start.innerHTML = '<option value="">Vali kuupäev ja teenus</option>';
       return;
     }
     try {
-      const times = await api('slots', null, { employee: controls.employee.value, service: controls.service.value, day: controls.day.value });
+      const times = await api('slots', null, { employee: controls.employee.value, service: controls.service.value, day, team: '1' });
       if (sequence !== request) return;
       const label = times.length ? 'Vali kellaaeg' : 'Vabu aegu pole';
       controls.start.innerHTML = options([['', label], ...times.map(start => [start, time(start)])], preferred);
@@ -343,7 +449,7 @@ async function bookingList(version) {
   const headers = ['Aeg','Teenus ja spetsialist', ...(management ? ['Klient'] : []), 'Olek','Toimingud'];
   const controls = management ? `<div class="calendar-controls">
     ${select('calendar-mode', 'Vaade', [['day','Päev'], ['week','Nädal'], ['month','Kuu']], calendarSelection.mode)}
-    <label>Kuupäev<input type="date" id="day-filter" required value="${calendarSelection.day || catalog.today}"></label>
+    ${dateField('day-filter', 'Kuupäev', { id: 'day-filter', value: calendarSelection.day || catalog.today })}
   </div>
   <div class="calendar-navigation">
     <button type="button" class="secondary" id="calendar-prev" aria-label="Eelmine periood">‹</button>
@@ -352,11 +458,12 @@ async function bookingList(version) {
   </div>
   <button type="button" id="calendar-add">Uus broneering</button>
   <h2 id="calendar-period" tabindex="-1" aria-live="polite"></h2>`
-    : '<label>Filtreeri kuupäeva järgi<input type="date" id="day-filter"></label>';
+    : dateField('day-filter', 'Filtreeri kuupäeva järgi', { id: 'day-filter', required: false });
   view.innerHTML = intro('Kalender', management ? 'Broneeringud' : 'Minu broneeringud') +
     `<section class="card">${controls}<div id="booking-rows"></div></section><div id="booking-editor"></div>`;
   const list = document.querySelector('#booking-rows');
   const dateInput = document.querySelector('#day-filter');
+  mountDates(view, catalog.today);
   function bookingCells(b) {
     return [
         `<strong>${dateLabel(b.day)}</strong><br>${time(b.start)}–${time(b.end)}`,
@@ -364,7 +471,7 @@ async function bookingList(version) {
         ...(management ? [escape(b.clientName || b.clientEmail)] : []),
         b.status === 'cancelled' ? 'Tühistatud' : b.paid ? 'Tasutud' : 'Kinnitatud',
         b.status === 'cancelled' ? '—' : `<div class="actions">
-          ${!b.paid ? `<button class="secondary" data-action="move" data-id="${b.id}">Muuda aega</button><button class="secondary" data-action="cancel" data-id="${b.id}">Tühista</button>` : ''}
+          ${!b.paid && (management || b.canChange) ? `<button class="secondary" data-action="move" data-id="${b.id}">Muuda aega</button><button class="secondary" data-action="cancel" data-id="${b.id}">Tühista</button>` : !management && !b.paid ? '<span class="muted">Muutmise tähtaeg möödas</span>' : ''}
           ${management ? `<button class="secondary" data-action="paid" data-id="${b.id}">${b.paid ? 'Märgi tasumata' : 'Märgi tasutuks'}</button>` : ''}</div>`
     ];
   }
@@ -374,8 +481,8 @@ async function bookingList(version) {
   function rows(day) {
     const bookings = (management ? bookingsOn(day) : items.filter(b => !day || b.day === day)).map(b => bookingCells(b));
     const tableMarkup = table(headers, bookings, 'Selle valiku jaoks broneeringuid pole.');
-    list.innerHTML = management && bookings.length
-      ? `<div class="owner-booking-table">${tableMarkup}</div>${bookingCards(bookings)}`
+    list.innerHTML = bookings.length
+      ? `<div class="owner-booking-table">${tableMarkup}</div>${bookingCards(bookings, management)}`
       : tableMarkup;
   }
   if (management) {
@@ -383,7 +490,7 @@ async function bookingList(version) {
     const period = document.querySelector('#calendar-period');
     function renderCalendar(day) {
       calendarSelection.day = day;
-      dateInput.value = day;
+      setDateValue(dateInput, day);
       document.querySelector('#booking-editor').replaceChildren();
       if (calendarSelection.mode === 'month') {
         period.textContent = calendarMonthLabel.format(calendarDate(day));
@@ -426,7 +533,9 @@ async function bookingList(version) {
       calendarSelection.mode = modeInput.value;
       renderCalendar(calendarSelection.day);
     });
-    dateInput.addEventListener('change', () => renderCalendar(dateInput.value || calendarSelection.day));
+    dateInput.addEventListener('change', () => {
+      if (dateInput.reportValidity()) renderCalendar(dateValue(dateInput));
+    });
     document.querySelector('#calendar-prev').addEventListener('click', () => shiftPeriod(-1));
     document.querySelector('#calendar-next').addEventListener('click', () => shiftPeriod(1));
     document.querySelector('#calendar-today').addEventListener('click', () => renderCalendar(catalog.today));
@@ -449,7 +558,9 @@ async function bookingList(version) {
     renderCalendar(calendarSelection.day || catalog.today);
   } else {
     rows('');
-    dateInput.addEventListener('change', () => rows(dateInput.value));
+    dateInput.addEventListener('change', () => {
+      if (dateInput.reportValidity()) rows(dateValue(dateInput));
+    });
   }
   list.addEventListener('click', async event => {
     const trigger = event.target.closest('button[data-action]');
@@ -460,7 +571,7 @@ async function bookingList(version) {
     if (action === 'move') {
       const editor = document.querySelector('#booking-editor');
       editor.innerHTML = card('Muuda broneeringu aega', form('move',
-        field('day','Uus kuupäev','date', `min="${catalog.today}" value="${booking.day < catalog.today ? catalog.today : booking.day}"`) +
+        dateField('day', 'Uus kuupäev', { min: catalog.today, value: booking.day < catalog.today ? catalog.today : booking.day }) +
         select('start','Uus kellaaeg', []), 'Salvesta uus aeg'));
       const elements = document.querySelector('#move').elements;
       let request = 0;
@@ -468,7 +579,8 @@ async function bookingList(version) {
         const version = ++request;
         elements.start.innerHTML = '<option value="">Aegu otsitakse…</option>';
         try {
-          const values = await api('slots', null, { service: booking.service, employee: booking.employee, day: elements.day.value, booking: booking.id });
+          const day = dateValue(elements.day);
+          const values = day ? await api('slots', null, { service: booking.service, employee: booking.employee, day, booking: booking.id, ...(management ? { team: '1' } : {}) }) : [];
           if (version === request) elements.start.innerHTML = values.length ? options(values.map(s => [s,time(s)])) : '<option value="">Vabu aegu pole</option>';
         } catch (error) { if (version === request) message(error.message, true); }
       }
@@ -488,6 +600,57 @@ async function bookingList(version) {
 const numberField = (name, title, min = 0, step = 1, value = '') =>
   field(name, title, 'number', `min="${min}" step="${step}"${value === '' ? '' : ` value="${escape(value)}"`}`);
 const amount = value => Math.round(Number(value) * 100);
+async function calendarSettings(version) {
+  let settings = await api('calendar-settings');
+  if (version !== renderVersion) return;
+  view.innerHTML = intro('Kalender', 'Kalendriseaded') + (settings.employees.length
+    ? card('Spetsialist', select('calendar-employee', 'Vali spetsialist', names(settings.employees))) + '<div id="calendar-settings-editor"></div>'
+    : card('Spetsialist', '<p>Selle kontoga pole spetsialisti seotud.</p>'));
+  if (!settings.employees.length) return;
+  const picker = view.querySelector('[name="calendar-employee"]');
+  const editor = document.querySelector('#calendar-settings-editor');
+  function render() {
+    const employee = settings.employees.find(e => e.id === Number(picker.value));
+    const context = { employee: employee.id, day: settings.today };
+    const ranges = employee.openings.length ? `<ul class="opening-list">${employee.openings.map(o => {
+      const range = `${time(o.start)}–${time(o.end)}`;
+      return `<li><span>${range}</span><button type="button" class="secondary" data-close-opening="${o.id}" aria-label="Sulge vahemik ${range}">Sulge</button></li>`;
+    }).join('')}</ul>` : '<p class="muted">Tänaseks pole erandeid avatud.</p>';
+    editor.innerHTML = `<div class="grid">${card('Veebibroneerimise reeglid', form('calendar-policy',
+      field('minNoticeHours', 'Minimaalne etteteatamisaeg tundides', 'number', `min="0" max="720" step="1" value="${escape(employee.minNoticeHours)}"`) +
+      checkbox('allowSameDay', 'Luba tänaseks tavagraafiku järgi broneerida', Boolean(employee.allowSameDay)) +
+      `<label>Mitu päeva ette saab broneerida<input name="maxAdvanceDays" type="number" min="0" max="730" step="1" value="${escape(employee.maxAdvanceDays)}"></label>
+      <p class="muted booking-policy">Jäta päevade arv piiranguta broneerimiseks tühjaks. 0 lubab ainult tänase kuupäeva.</p>`, 'Salvesta reeglid'))}
+      ${card(`Ava aeg tänaseks · ${dateLabel(settings.today)}`,
+        '<p>Avatud vahemikku saab broneerida kohe, ka väljaspool tavagraafikut ja etteteatamisaja reeglit. Olemasolevad broneeringud jäävad alles.</p>' + ranges +
+        (employee.active ? form('calendar-open-today', field('start', 'Algus', 'time') + field('end', 'Lõpp', 'time'), 'Ava ajavahemik')
+          : '<p>Mitteaktiivse spetsialisti aegu ei saa avada.</p>'))}
+      ${card('Broneeringute teavitused', form('calendar-notification',
+        `<label>Spetsialisti teavituse e-post<input type="email" name="email" autocomplete="email" maxlength="254" value="${escape(employee.notificationEmail)}"></label>
+        <p class="muted booking-policy">Sellele aadressile saadetakse uue broneeringu teavitus. Tühja välja korral spetsialistile kirja ei saadeta.</p>`, 'Salvesta e-post'))}</div>`;
+    async function save(values, feedback) {
+      await api('calendar-settings', { ...context, ...values });
+      const next = await api('calendar-settings');
+      if (version !== renderVersion) return;
+      settings = next;
+      message(feedback);
+      render();
+    }
+    wire('calendar-policy', values => save({ action: 'policy', minNoticeHours: Number(values.minNoticeHours),
+      allowSameDay: Boolean(values.allowSameDay), maxAdvanceDays: values.maxAdvanceDays === '' ? null : Number(values.maxAdvanceDays) }, 'Kalendriseaded salvestatud.'));
+    wire('calendar-notification', ({ email }) => save({ action: 'notification', email }, 'Teavituse e-post salvestatud.'));
+    if (employee.active) wire('calendar-open-today', values => save({ action: 'open-today', start: minutes(values.start), end: minutes(values.end) }, 'Ajavahemik on broneerimiseks avatud.'));
+    for (const trigger of editor.querySelectorAll('[data-close-opening]')) trigger.addEventListener('click', async () => {
+      trigger.disabled = true;
+      try { await save({ action: 'close-today', opening: Number(trigger.dataset.closeOpening) }, 'Erand on suletud. Olemasolevad broneeringud jäid alles.'); }
+      catch (error) { if (version === renderVersion) message(error.message, true); }
+      finally { trigger.disabled = false; }
+    });
+  }
+  picker.addEventListener('change', render);
+  render();
+}
+
 async function manage(page, version) {
   const data = await api('manage');
   if (version !== renderVersion) return;
@@ -510,7 +673,11 @@ async function manage(page, version) {
       (e.id ? checkbox('active','Spetsialisti saab broneerida',Boolean(e.active)) : ''), e.id ? 'Salvesta' : 'Lisa spetsialist');
     for (const e of [{}, ...employees]) bind('staff' + (e.id || 'new'),'employee', v =>
       ({ id:e.id,name:v.name,active:Boolean(v.active) }));
-    content = `<div class="grid">${card('Teenused', serviceForm() + services.map(s =>
+    bind('business-address', 'business-address', ({ address }) => ({ address: address.trim() }));
+    content = `<div class="grid">${card('Ettevõtte aadress', form('business-address',
+      `<label>Külastusaadress<input name="address" autocomplete="street-address" maxlength="250" value="${escape(catalog.business.address)}"></label>
+      <p class="muted booking-policy">Määra aadress enne e-kirjade kasutuselevõttu. See lisatakse kliendi kinnituskirja ja meeldetuletusse.</p>`, 'Salvesta aadress'))}
+      ${card('Teenused', serviceForm() + services.map(s =>
       `<details><summary>${escape(s.name)} · ${money(s.cents)}</summary>${serviceForm(s)}</details>`).join(''))}
       ${card('Spetsialistid', employeeForm() + employees.map(e =>
       `<details><summary>${escape(e.name)}</summary>${employeeForm(e)}</details>`).join(''))}
@@ -518,7 +685,7 @@ async function manage(page, version) {
       serviceSelect() + checkbox('remove','Eemalda seos'), 'Salvesta seos') +
       catalog.assignments.map(a => `<p class="muted">${escape(employees.find(e => e.id === a.employee)?.name)} · ${escape(services.find(s => s.id === a.service)?.name)}</p>`).join('')) : ''}
       ${employees.length ? card('Tööaeg', form('hours', employeeSelect() +
-      select('weekday','Nädalapäev',weekdays.map((day,index)=>[index,day]),1) +
+      select('weekday','Nädalapäev',calendarWeekdays.map((day,index)=>[(index + 1) % 7,day]),1) +
       field('start','Algus','time','value="09:00"') + field('end','Lõpp','time','value="17:00"') +
       checkbox('closed','Vaba päev'), 'Salvesta tööaeg') +
       table(['Spetsialist','Päev','Aeg'], hours.map(h => [escape(employees.find(e => e.id === h.employee)?.name),weekdays[h.weekday],time(h.start)+'–'+time(h.end)]), 'Tööaegu pole.')) : ''}
@@ -546,7 +713,7 @@ async function manage(page, version) {
     const bookings = await api('bookings');
     if (version !== renderVersion) return;
     content = card('Kliendikaardid', clients.length ? clients.map(c =>
-      `<details><summary>${escape(c.firstName ? c.firstName + ' ' + c.lastName : c.email)} · ${c.visits} kinnitatud aega${c.birthDate ? ` · Sünnipäev ${birthdayLabel.format(calendarDate(c.birthDate))}` : ''}</summary>
+      `<details><summary>${escape(c.firstName ? c.firstName + ' ' + c.lastName : c.email)} · ${c.visits} kinnitatud aega${c.birthDate ? ` · Sünnikuupäev ${dateLabel(c.birthDate)}` : ''}</summary>
       <dl>
         <dt>E-post</dt><dd>${escape(c.email ?? '—')}</dd>
         <dt>Telefoninumber</dt><dd>${escape(c.phone ?? '—')}</dd>
@@ -574,9 +741,9 @@ async function manage(page, version) {
         const services = net(paid,same);
         const sales = net(movements,m=>same(m) && m.type==='sale');
         const costs = net(expenses,same)+net(movements,m=>same(m) && m.type==='purchase');
-        return [month, bookings.filter(b=>same(b) && b.status==='confirmed').length,money(services),money(sales),money(costs),money(services+sales-costs)];
+        return [calendarMonthLabel.format(calendarDate(`${month}-01`)), bookings.filter(b=>same(b) && b.status==='confirmed').length,money(services),money(sales),money(costs),money(services+sales-costs)];
       }), 'Andmeid pole.')) + `<div class="grid">${card('Lisa kulu',form('expense',
-      field('name','Kirjeldus') + numberField('price','Summa eurodes',0.01,0.01) + field('day','Kuupäev','date',`value="${catalog.today}"`), 'Salvesta kulu'))}
+      field('name','Kirjeldus') + numberField('price','Summa eurodes',0.01,0.01) + dateField('day', 'Kuupäev', { value: catalog.today }), 'Salvesta kulu'))}
       ${card('Muud kulud',table(['Kuupäev','Kirjeldus','Summa'],expenses.map(e=>[dateLabel(e.day),escape(e.name),money(e.cents)]),'Kulusid pole.'))}</div>`;
     bind('expense','expense',v=>({...v,cents:amount(v.price)}));
   }
@@ -592,9 +759,11 @@ async function show(page = location.hash.slice(1), feedback = '') {
     delete allowed.account;
     allowed.bookings = catalog.user.role === 'client' ? 'Minu ajad' : 'Kalender';
     if (catalog.user.role === 'client') allowed.profile = 'Minu andmed';
+    else allowed.calendarSettings = 'Kalendriseaded';
     if (catalog.user.role === 'owner') Object.assign(allowed,{manage:'Haldus',clients:'Kliendid',stock:'Ladu',reports:'Aruanded'});
   }
-  currentPage = Object.hasOwn(allowed,page) ? page : catalog.user && catalog.user.role !== 'client' ? 'bookings' : catalog.business ? 'book' : 'account';
+  const guestToken = page.match(/^guest=([a-f0-9]{64})$/)?.[1];
+  currentPage = guestToken ? 'guest' : Object.hasOwn(allowed,page) ? page : catalog.user && catalog.user.role !== 'client' ? 'bookings' : catalog.business ? 'book' : 'account';
   message(feedback);
   nav.innerHTML = Object.entries(allowed).map(([id,title]) =>
     `<a href="#${id}" ${id === currentPage ? 'aria-current="page"' : ''}>${title}</a>`).join('') +
@@ -609,8 +778,10 @@ async function show(page = location.hash.slice(1), feedback = '') {
     else if (currentPage === 'book') bookingPage();
     else {
       view.innerHTML = '<p>Laen andmeid…</p>';
-      if (currentPage === 'bookings') await bookingList(version);
+      if (guestToken) await guestBookingPage(guestToken, version);
+      else if (currentPage === 'bookings') await bookingList(version);
       else if (currentPage === 'profile') await clientProfilePage(version);
+      else if (currentPage === 'calendarSettings') await calendarSettings(version);
       else await manage(currentPage, version);
     }
   } catch (error) {

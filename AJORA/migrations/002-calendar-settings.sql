@@ -1,0 +1,13 @@
+ALTER TABLE employees ADD COLUMN minNoticeHours INTEGER NOT NULL DEFAULT 0 CHECK(minNoticeHours BETWEEN 0 AND 720);
+ALTER TABLE employees ADD COLUMN allowSameDay INTEGER NOT NULL DEFAULT 1 CHECK(allowSameDay IN (0,1));
+ALTER TABLE employees ADD COLUMN maxAdvanceDays INTEGER CHECK(maxAdvanceDays BETWEEN 0 AND 730);
+
+CREATE TABLE same_day_openings (
+  id INTEGER PRIMARY KEY,
+  employee INTEGER NOT NULL REFERENCES employees ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  start INTEGER NOT NULL CHECK(start BETWEEN 0 AND 1439),
+  end INTEGER NOT NULL CHECK(end BETWEEN 1 AND 1440 AND end > start),
+  UNIQUE(employee,day,start)
+);
+PRAGMA user_version = 2;
